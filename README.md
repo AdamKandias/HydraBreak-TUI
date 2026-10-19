@@ -85,7 +85,7 @@ Setiap pengingat punya alasan dan sumber. Isi lengkapnya bisa dibuka dari TUI (t
 
 ```bash
 sudo apt update
-sudo apt install -y bash sqlite3 curl jq zip libnotify-bin
+sudo apt install -y bash python3 curl jq zip libnotify-bin
 
 cd HydraBreak
 chmod +x install.sh
@@ -105,7 +105,7 @@ Cek lingkungan kapan saja:
 hydrabreak doctor
 ```
 
-**Kebutuhan:** Ubuntu 22.04+ (atau distro dengan systemd), bash ≥ 3.2, SQLite ≥ 3.33, `curl`, `jq`, `zip` (untuk membuat .xlsx; bila tidak ada, python3 dipakai sebagai cadangan), `libnotify-bin`. Tombol aksi di notifikasi butuh libnotify ≥ 0.7.10 (Ubuntu 24.04 sudah memilikinya). Deteksi idle memakai GNOME Mutter IdleMonitor (X11 & Wayland) atau `xprintidle` (X11).
+**Kebutuhan:** Ubuntu 22.04+ (atau distro dengan systemd), bash ≥ 3.2, `sqlite3` CLI **atau** Python 3 dengan modul SQLite bawaan, `curl`, `jq`, `zip` (untuk membuat .xlsx; Python 3 menjadi cadangan), dan `libnotify-bin`. Installer otomatis memakai backend Python bila `sqlite3` CLI tidak tersedia, sehingga tidak perlu akses root hanya untuk database. Tombol aksi di notifikasi butuh libnotify ≥ 0.7.10 (Ubuntu 24.04 sudah memilikinya). Deteksi idle memakai GNOME Mutter IdleMonitor (X11 & Wayland) atau `xprintidle` (X11).
 
 ---
 

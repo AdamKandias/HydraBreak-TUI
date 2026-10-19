@@ -2,7 +2,7 @@
 # HydraBreak — antarmuka TUI interaktif (bash murni + escape ANSI).
 
 TUI_FLASH=""; TUI_FLASH_UNTIL=0
-TUI_DATA_AT=0; TUI_COLS=80; TUI_ROWS=24
+TUI_DATA_AT=0; TUI_COLS=80; TUI_ROWS=24; TUI_DIRTY=1
 
 # ── Terminal ──────────────────────────────────────────────────────
 tui_term_size() {
@@ -10,14 +10,13 @@ tui_term_size() {
     if [[ -n $s ]]; then TUI_ROWS=${s% *}; TUI_COLS=${s#* }
     else TUI_COLS=$(tput cols 2>/dev/null || echo 80); TUI_ROWS=$(tput lines 2>/dev/null || echo 24); fi
     (( TUI_COLS > 100 )) && TUI_COLS=100
-    (( TUI_COLS < 40 )) && TUI_COLS=40
 }
 
 tui_enter() {
     printf '\033[?1049h\033[?25l\033[H\033[2J'
     trap 'tui_leave; exit 0' INT TERM
     trap 'tui_leave' EXIT
-    trap 'tui_term_size' WINCH
+    trap 'tui_term_size; TUI_DIRTY=1' WINCH
     tui_term_size
 }
 tui_leave() { printf '\033[0m\033[?25h\033[?1049l'; stty echo 2>/dev/null; }
@@ -124,40 +123,94 @@ tui_refresh_data() {
 tui_reminder_cell() {
     local r=$1 now=$2 due
     if ! hb_reminder_enabled "$r"; then printf '%s' "${C_DIM}nonaktif${C_RESET}"; return; fi
-    if [[ -z $D_BASE ]]; then printf '%s' "${C_DIM}menunggu sesi kerja${C_RESET}"; return; fi
+    if (( ! D_DAEMON )); then printf '%s' "${C_RED}daemon mati${C_RESET}"; return; fi
+    if [[ -z $D_BASE ]]; then
+        if [[ $ONLY_DURING_WORK == 1 ]]; then printf '%s' "${C_DIM}menunggu kerja${C_RESET}"
+        else printf '%s' "${C_DIM}belum aktif${C_RESET}"; fi
+        return
+    fi
     due=$(hb_reminder_due_in "$r" "$now" "$D_BASE")
     if (( due <= 0 )); then printf '%s' "${C_BOLD}${C_YELLOW}● SAATNYA${C_RESET}"
-    else printf 'berikutnya %s' "$(hb_fmt_countdown "$due")"; fi
+    else printf 'dlm %s' "$(hb_fmt_countdown "$due")"; fi
+}
+
+tui_activity_color() {
+    case $1 in
+        Air) printf '%s' "$C_BLUE" ;; Mata|Fokus) printf '%s' "$C_MAGENTA" ;;
+        Gerak) printf '%s' "$C_GREEN" ;; Peregangan|Regang) printf '%s' "$C_YELLOW" ;;
+        Postur) printf '%s' "$C_CYAN" ;; *) printf '%s' "$C_RESET" ;;
+    esac
 }
 
 tui_row() {
-    # tui_row LABEL NILAI KANAN
-    printf '   %-12s %-30s %s' "$1" "$2" "$3"
+    local color; color=$(tui_activity_color "$1")
+    printf '   %s%-12s%s %-22s %s' "$color$C_BOLD" "$1" "$C_RESET" "$2" "$3"
+}
+
+tui_compact_row() {
+    local color; color=$(tui_activity_color "$1")
+    printf '   %s%-10s%s %-12s %s' "$color$C_BOLD" "$1" "$C_RESET" "$2" "$3"
+}
+
+tui_draw_dashboard_compact() {
+    local now=$1 buf="" nl=$'\033[K\n' session="tidak aktif" st
+    (( D_SESSION )) && session="$(hb_fmt_clock $((now - D_START)))"
+    if (( D_DAEMON )); then st="${C_GREEN}● reminder aktif${C_RESET}"
+    else st="${C_RED}● reminder mati — [D] mulai${C_RESET}"; fi
+
+    buf+=$nl
+    buf+="  ${BG_CYAN}${C_WHITE}${C_BOLD}  HYDRABREAK  ${C_RESET} ${C_CYAN}◆ WELLNESS CONTROL${C_RESET}$nl"
+    buf+="  ${C_DIM}$(date '+%d/%m · %H:%M')${C_RESET}  $st  ${C_DIM}kerja $session${C_RESET}$nl"
+    buf+="  ${C_CYAN}╭────────────────────────────────────╮${C_RESET}$nl"
+    buf+="  ${C_CYAN}│${C_RESET} ${C_BOLD}HARI INI${C_RESET}  konsistensi ${C_LIME}$(hb_consistency)${C_RESET}$nl"
+    buf+="  ${C_CYAN}├────────────────────────────────────┤${C_RESET}$nl"
+    buf+="$(tui_compact_row 'Air' "${C_BOLD}$T_water_ml ml${C_RESET}" "$(tui_reminder_cell water "$now")")$nl"
+    buf+="$(tui_compact_row 'Mata' "$(hb_ratio "$T_eye_done" "$T_eye_reminders")" "$(tui_reminder_cell eye "$now")")$nl"
+    buf+="$(tui_compact_row 'Gerak' "$(hb_ratio "$T_move_done" "$T_move_reminders")" "$(tui_reminder_cell move "$now")")$nl"
+    buf+="$(tui_compact_row 'Regang' "$(hb_ratio "$T_stretch_done" "$T_stretch_reminders")" "$(tui_reminder_cell stretch "$now")")$nl"
+    buf+="$(tui_compact_row 'Postur' "$(hb_ratio "$T_posture_done" "$T_posture_reminders")" "$(tui_reminder_cell posture "$now")")$nl"
+    (( D_FOCUS_START > 0 )) && buf+="   ${C_MAGENTA}${C_BOLD}Fokus${C_RESET}      $(hb_fmt_countdown $((D_FOCUS_START + D_FOCUS_MIN * 60 - now))) tersisa$nl"
+    buf+="  ${C_CYAN}╰────────────────────────────────────╯${C_RESET}$nl"
+    buf+="  ${C_BOLD}${C_CYAN}AKSI CEPAT${C_RESET}  ${C_BLUE}[w] Minum${C_RESET} ${C_MAGENTA}[e] Mata${C_RESET} ${C_GREEN}[m] Gerak${C_RESET}$nl"
+    buf+="  ${C_BOLD}${C_MAGENTA}SESI${C_RESET}       [k] Kerja ${C_MAGENTA}[f] Fokus${C_RESET} [b] Napas$nl"
+    buf+="  ${C_BOLD}${C_DIM}MENU${C_RESET}       ${C_CYAN}[c] Atur${C_RESET}  [?] Bantu [q] Keluar$nl"
+    if [[ -n $TUI_FLASH ]] && (( now <= TUI_FLASH_UNTIL )); then buf+="$nl  ${C_GREEN}$TUI_FLASH${C_RESET}$nl"; fi
+    printf '\033[H%s\033[J' "$buf"
 }
 
 tui_draw_dashboard() {
     local now buf="" nl=$'\033[K\n' since lim p bw dt rem
     now=$(hb_now)
-    bw=$(( TUI_COLS > 70 ? 20 : 12 ))
+    if (( TUI_COLS < 40 || TUI_ROWS < 15 )); then
+        printf '\033[H\033[2J\n  %sTerminal terlalu kecil%s\n  Butuh minimal 40 × 15. Saat ini %s × %s.\n' "$C_BOLD$C_RED" "$C_RESET" "$TUI_COLS" "$TUI_ROWS"
+        return
+    fi
+    if (( TUI_COLS < 72 || TUI_ROWS < 24 )); then
+        tui_draw_dashboard_compact "$now"
+        return
+    fi
+    bw=$(( TUI_COLS > 84 ? 20 : 14 ))
     dt=$(hb_fmt_date_long "$(hb_today)")
     local hello="HydraBreak"
     [[ -n $USER_NAME ]] && hello="HydraBreak · Hai, $USER_NAME"
 
     buf+=$nl
-    buf+="  ${C_BOLD}${C_CYAN}💧 $hello${C_RESET}   ${C_DIM}$dt · $(date +%H:%M:%S)${C_RESET}$nl"
-    buf+="  ${C_DIM}Drink. Move. Rest. Repeat.${C_RESET}$nl"
-    buf+="$(tui_hr)$nl"
+    buf+="  ${BG_CYAN}${C_WHITE}${C_BOLD}  💧 $hello  ${C_RESET} ${C_CYAN}◆ WELLNESS CONTROL CENTER${C_RESET}$nl"
+    buf+="  ${C_DIM}$dt · $(date +%H:%M:%S)${C_RESET}  ${C_MAGENTA}DRINK / MOVE / REST / REPEAT${C_RESET}$nl"
+    buf+="  ${C_CYAN}╭─ SESSION ─────────────────────────────────────────────────╮${C_RESET}$nl"
 
     # Sesi kerja
-    buf+="  ${C_BOLD}SESI KERJA${C_RESET}$nl"
     if (( D_SESSION )); then
         local act=""
         (( D_ACTIVE > 0 )) && act=" · aktif ±$(hb_fmt_dur "$D_ACTIVE")"
         buf+="   ${C_GREEN}●${C_RESET} Berjalan sejak $D_START_HM · durasi ${C_BOLD}$(hb_fmt_clock $((now - D_START)))${C_RESET}$act$nl"
-        since=$(( now - (D_LAST_BREAK > D_START ? D_LAST_BREAK : D_START) ))
-        lim=$((LONGWORK_WARN_MIN * 60)); p=$(hb_pct "$since" "$lim")
-        local col=$C_GREEN; (( p >= 70 )) && col=$C_YELLOW; (( p >= 100 )) && col=$C_RED
-        buf+="   Sejak jeda terakhir ${C_BOLD}$(hb_fmt_dur "$since")${C_RESET}  $col$(hb_bar "$p" "$bw")$C_RESET ${C_DIM}batas ${LONGWORK_WARN_MIN}m${C_RESET}$nl"
+        if [[ $LONGWORK_ENABLED == 1 ]]; then
+            since=$(( now - (D_LAST_BREAK > D_START ? D_LAST_BREAK : D_START) ))
+            lim=$((LONGWORK_WARN_MIN * 60)); p=$(hb_pct "$since" "$lim")
+            local col=$C_GREEN overdue=""; (( p >= 70 )) && col=$C_YELLOW; (( p >= 100 )) && col=$C_RED
+            (( since > lim )) && overdue=" · lewat $(hb_fmt_dur $((since - lim)))"
+            buf+="   Sejak jeda ${C_BOLD}$(hb_fmt_dur "$since")${C_RESET}  $col$(hb_bar "$p" "$bw")$C_RESET ${C_DIM}batas ${LONGWORK_WARN_MIN}m$overdue${C_RESET}$nl"
+        fi
     else
         buf+="   ${C_DIM}○ Tidak ada sesi kerja aktif.${C_RESET} Tekan ${C_BOLD}[k]${C_RESET} untuk mulai"
         [[ $AUTO_WORK_SESSION == 1 && $D_DAEMON == 1 ]] && buf+=" ${C_DIM}(atau otomatis saat ada aktivitas)${C_RESET}"
@@ -168,38 +221,41 @@ tui_draw_dashboard() {
         p=$(hb_pct $(( D_FOCUS_MIN * 60 - rem )) $(( D_FOCUS_MIN * 60 )))
         buf+="   ${C_MAGENTA}🎯 Fokus${C_RESET}  sisa ${C_BOLD}$(hb_fmt_countdown "$rem")${C_RESET} dari ${D_FOCUS_MIN}m  ${C_MAGENTA}$(hb_bar "$p" "$bw")${C_RESET}$nl"
     fi
+    buf+="  ${C_CYAN}╰────────────────────────────────────────────────────────────╯${C_RESET}$nl"
     buf+=$nl
 
     # Hari ini
-    buf+="  ${C_BOLD}HARI INI${C_RESET}  ${C_DIM}kerja $(hb_fmt_dur "$T_work_sec") · konsistensi $(hb_consistency)${C_RESET}$nl"
+    buf+="  ${C_MAGENTA}╭─ TODAY'S SIGNALS ────────────────────────────────────────╮${C_RESET}$nl"
+    buf+="  ${C_MAGENTA}│${C_RESET} ${C_BOLD}HARI INI${C_RESET}  kerja ${C_WHITE}$(hb_fmt_dur "$T_work_sec")${C_RESET} · konsistensi ${C_LIME}${C_BOLD}$(hb_consistency)${C_RESET}$nl"
+    buf+="  ${C_MAGENTA}├────────────────────────────────────────────────────────────┤${C_RESET}$nl"
     local wtxt
     if (( WATER_DAILY_GOAL_ML > 0 )); then
         p=$(hb_pct "$T_water_ml" "$WATER_DAILY_GOAL_ML")
         wtxt="${C_BLUE}$(hb_bar "$p" "$bw")${C_RESET} $T_water_ml/$WATER_DAILY_GOAL_ML ml"
     else wtxt="$T_water_ml ml"; fi
-    buf+="   $(printf '%-12s' 'Air') $wtxt · ${T_water_count}x   $(tui_reminder_cell water "$now")$nl"
+    buf+="$(tui_row 'Air' "$wtxt · ${T_water_count}x" "$(tui_reminder_cell water "$now")")$nl"
     buf+="$(tui_row 'Mata' "$(hb_ratio "$T_eye_done" "$T_eye_reminders")" "$(tui_reminder_cell eye "$now")")$nl"
     buf+="$(tui_row 'Gerak' "$(hb_ratio "$T_move_done" "$T_move_reminders")" "$(tui_reminder_cell move "$now")")$nl"
     buf+="$(tui_row 'Peregangan' "$(hb_ratio "$T_stretch_done" "$T_stretch_reminders")" "$(tui_reminder_cell stretch "$now")")$nl"
     buf+="$(tui_row 'Postur' "$(hb_ratio "$T_posture_done" "$T_posture_reminders")" "$(tui_reminder_cell posture "$now")")$nl"
-    buf+="$(tui_row 'Fokus' "$T_focus_done sesi · $(hb_fmt_dur "$T_focus_sec")" "${C_DIM}jeda mindful $T_break_done · alami $T_idle_breaks · lewat $((T_skipped + T_snoozed))${C_RESET}")$nl"
+    buf+="$(tui_row 'Fokus' "$T_focus_done sesi · $(hb_fmt_dur "$T_focus_sec")" "")$nl"
     [[ -n $T_energy_avg ]] && buf+="$(tui_row 'Energi' "$T_energy_avg / 5" "")$nl"
-    buf+="$(tui_hr)$nl"
+    buf+="  ${C_MAGENTA}╰────────────────────────────────────────────────────────────╯${C_RESET}$nl"
 
     # Status
     local st=""
-    if (( D_DAEMON )); then st+="${C_GREEN}● daemon aktif${C_RESET}"
-    else st+="${C_RED}● daemon mati${C_RESET} ${C_DIM}(pengingat otomatis nonaktif — tekan [D])${C_RESET}"; fi
-    if hb_tg_ready; then st+="  ${C_GREEN}● Telegram${C_RESET}"; else st+="  ${C_DIM}○ Telegram${C_RESET}"; fi
+    if (( D_DAEMON )); then st+="${BG_CYAN}${C_WHITE}${C_BOLD} ● REMINDER ON ${C_RESET}"
+    else st+="${BG_RED}${C_WHITE}${C_BOLD} ● REMINDER OFF ${C_RESET} ${C_DIM}tekan [D]${C_RESET}"; fi
+    if hb_tg_ready; then st+="  ${C_GREEN}${C_BOLD}● TELEGRAM${C_RESET}"; else st+="  ${C_DIM}○ TELEGRAM${C_RESET}"; fi
     (( D_DND > now )) && st+="  ${C_YELLOW}🔕 DND s/d $(hb_sql "SELECT strftime('%H:%M',$D_DND,'unixepoch','localtime');")${C_RESET}"
     hb_in_quiet_hours && st+="  ${C_DIM}🌙 jam tenang${C_RESET}"
     buf+="  $st$nl"
-    buf+="$(tui_hr)$nl"
+    buf+="  ${C_DIM}──────────────────────────────────────────────────────────────${C_RESET}$nl"
 
     # Menu
-    buf+="  ${C_BOLD}[w]${C_RESET} Minum  ${C_BOLD}[e]${C_RESET} Mata  ${C_BOLD}[m]${C_RESET} Gerak  ${C_BOLD}[s]${C_RESET} Regang  ${C_BOLD}[p]${C_RESET} Postur  ${C_BOLD}[b]${C_RESET} Napas$nl"
-    buf+="  ${C_BOLD}[k]${C_RESET} Kerja  ${C_BOLD}[f]${C_RESET} Fokus  ${C_BOLD}[n]${C_RESET} Energi  ${C_BOLD}[d]${C_RESET} Jangan ganggu  ${C_BOLD}[z]${C_RESET} Tunda/lewati$nl"
-    buf+="  ${C_BOLD}[r]${C_RESET} Laporan  ${C_BOLD}[x]${C_RESET} Ekspor  ${C_BOLD}[t]${C_RESET} Telegram  ${C_BOLD}[c]${C_RESET} Pengaturan  ${C_BOLD}[i]${C_RESET} Sains  ${C_BOLD}[?]${C_RESET} Bantuan  ${C_BOLD}[q]${C_RESET} Keluar$nl"
+    buf+="  ${C_BOLD}${C_CYAN}AKSI CEPAT${C_RESET}  ${C_BLUE}[w] Minum${C_RESET}  ${C_MAGENTA}[e] Mata${C_RESET}  ${C_GREEN}[m] Gerak${C_RESET}  ${C_YELLOW}[s] Regang${C_RESET}  ${C_CYAN}[p] Postur${C_RESET}  [b] Napas$nl"
+    buf+="  ${C_BOLD}${C_MAGENTA}SESI${C_RESET}       [k] Kerja  ${C_MAGENTA}[f] Fokus${C_RESET}  [n] Energi  ${C_YELLOW}[d] DND${C_RESET}  [z] Tunda$nl"
+    buf+="  ${C_BOLD}${C_DIM}LAINNYA${C_RESET}     [r] Laporan [x] Ekspor [t] Telegram ${C_CYAN}[c] Atur${C_RESET} [?] Bantuan [q] Keluar$nl"
     if [[ -n $TUI_FLASH ]] && (( now <= TUI_FLASH_UNTIL )); then
         buf+="$nl  ${C_BOLD}${C_GREEN}$TUI_FLASH${C_RESET}$nl"
     fi
@@ -581,10 +637,11 @@ tui_settings() {
     while :; do
         hb_config_load
         tui_term_size
-        vis=$(( TUI_ROWS - 9 )); (( vis < 5 )) && vis=5
+        vis=$(( TUI_ROWS - 8 )); (( vis < 5 )) && vis=5
+        local label_w=$((TUI_COLS - 18)); (( label_w > 34 )) && label_w=34; (( label_w < 16 )) && label_w=16
         (( sel < top )) && top=$sel
         (( sel >= top + vis )) && top=$(( sel - vis + 1 ))
-        tui_title "⚙  Pengaturan" "↑/↓ pilih · Enter ubah · Spasi toggle · q kembali · file: $HB_CONFIG_FILE"
+        tui_title "⚙  Pengaturan $((sel + 1))/$n" "↑/↓ pilih · Enter ubah · Spasi toggle · q kembali"
         for ((i = top; i < n && i < top + vis; i++)); do
             IFS='|' read -r key type label <<< "${TUI_SETTINGS[$i]}"
             eval "val=\${$key}"
@@ -592,8 +649,8 @@ tui_settings() {
                 bool) [[ $val == 1 ]] && val="${C_GREEN}ya${C_RESET}" || val="${C_DIM}tidak${C_RESET}" ;;
                 *) [[ -z $val ]] && val="${C_DIM}—${C_RESET}" ;;
             esac
-            if (( i == sel )); then printf ' %s▶ %-34s%s %s\033[K\n' "$C_BOLD$C_CYAN" "$label" "$C_RESET" "$val"
-            else printf '   %-34s %s\033[K\n' "$label" "$val"; fi
+            if (( i == sel )); then printf ' %s▶ %-*.*s%s %s\033[K\n' "$C_BOLD$C_CYAN" "$label_w" "$label_w" "$label" "$C_RESET" "$val"
+            else printf '   %-*.*s %s\033[K\n' "$label_w" "$label_w" "$label" "$val"; fi
         done
         [[ -n $msg ]] && printf '\n  %s\n' "$msg"
         msg=""
@@ -611,7 +668,7 @@ tui_settings() {
                 fi
                 [[ $KEY == ' ' ]] && continue
                 tui_input "${label#  } (baru)" "$val"
-                if tui_validate "$type" "$INPUT"; then
+                if tui_validate "$key" "$type" "$INPUT"; then
                     hb_config_set "$key" "$INPUT"; msg="${C_GREEN}✔ $key disimpan${C_RESET}"
                 else
                     msg="${C_RED}✘ Nilai tidak valid untuk $key${C_RESET}"
@@ -621,9 +678,16 @@ tui_settings() {
 }
 
 tui_validate() {
-    local type=$1 v=$2
+    local key=$1 type=$2 v=$3
     case $type in
-        int) hb_is_int "$v" && (( v <= 100000 )) ;;
+        int)
+            hb_is_int "$v" || return 1
+            case $key in
+                WATER_DAILY_GOAL_ML) (( v <= 100000 )) ;;
+                WATER_DEFAULT_ML) (( v >= 1 && v <= 5000 )) ;;
+                FOCUS_DURATION_MIN|FOCUS_BREAK_MIN) (( v >= 1 && v <= 600 )) ;;
+                *) (( v >= 1 && v <= 100000 )) ;;
+            esac ;;
         time) [[ -z $v ]] || hb_is_time "$v" ;;
         dow) [[ $v =~ ^[1-7]$ ]] ;;
         formats) [[ $v =~ ^(xlsx|json|md)([ ,]+(xlsx|json|md))*$ ]] ;;
@@ -711,7 +775,8 @@ tui_main() {
             c|C) tui_settings ;;
             i|I) tui_pager "$(cat "$HB_ROOT/share/science.txt")" ;;
             '?'|h|H) tui_help ;;
-            q|Q) break ;;
+            q|Q|ESC) break ;;
+            *) tui_flash "Tombol tidak dikenal. Tekan [?] untuk bantuan." 2 ;;
         esac
         tui_clear
         tui_refresh_data
