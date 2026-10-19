@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HydraBreak
+Comment=Personal wellness reminder & habit tracker
+Exec=@HB_BIN@ tui
+Icon=dialog-information
+Terminal=true
+Categories=Utility;
+Keywords=water;break;eye;wellness;reminder;

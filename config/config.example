@@ -1,0 +1,95 @@
+# ╔══════════════════════════════════════════════════════════════╗
+# ║  HydraBreak — konfigurasi                                    ║
+# ║  Lokasi: ~/.config/hydrabreak/config  (chmod 600)            ║
+# ║  Ubah lewat TUI (menu Pengaturan) atau:                      ║
+# ║     hydrabreak config set KEY VALUE                          ║
+# ╚══════════════════════════════════════════════════════════════╝
+# Semua interval adalah PILIHAN DEFAULT APLIKASI, bukan angka medis.
+# Sesuaikan dengan kebutuhan dan kondisi tubuhmu.
+
+# ── Umum ──────────────────────────────────────────────────────────
+USER_NAME=""
+# Pengingat hanya berjalan saat ada sesi kerja aktif (1) atau selalu (0)
+ONLY_DURING_WORK="1"
+# Jam tenang: tidak ada notifikasi di rentang ini (kosongkan untuk mematikan)
+QUIET_HOURS_START="22:00"
+QUIET_HOURS_END="07:00"
+# Durasi tunda (snooze) default, menit
+SNOOZE_MIN="10"
+
+# ── Hidrasi ───────────────────────────────────────────────────────
+WATER_ENABLED="1"
+WATER_INTERVAL_MIN="45"
+WATER_DEFAULT_ML="250"
+# Target pribadi; kebutuhan cairan tiap orang berbeda. Isi 0 untuk tanpa target.
+WATER_DAILY_GOAL_ML="2000"
+
+# ── Mata (aturan 20-20-20) ────────────────────────────────────────
+EYE_ENABLED="1"
+EYE_INTERVAL_MIN="20"
+EYE_DURATION_SEC="20"
+
+# ── Gerak (berdiri/berjalan, active microbreak) ───────────────────
+MOVE_ENABLED="1"
+MOVE_INTERVAL_MIN="30"
+MOVE_DURATION_MIN="3"
+
+# ── Peregangan ────────────────────────────────────────────────────
+STRETCH_ENABLED="1"
+STRETCH_INTERVAL_MIN="60"
+
+# ── Postur / ergonomi ─────────────────────────────────────────────
+POSTURE_ENABLED="1"
+POSTURE_INTERVAL_MIN="45"
+
+# ── Kesadaran durasi kerja ────────────────────────────────────────
+# Peringatan bila bekerja tanpa jeda gerak/istirahat selama N menit
+LONGWORK_ENABLED="1"
+LONGWORK_WARN_MIN="90"
+
+# ── Fokus ─────────────────────────────────────────────────────────
+FOCUS_DURATION_MIN="50"
+FOCUS_BREAK_MIN="10"
+
+# ── Deteksi aktivitas (idle) ──────────────────────────────────────
+# Memakai GNOME Mutter IdleMonitor / xprintidle. TIDAK merekam isi ketikan.
+IDLE_DETECTION="1"
+# Tidak ada input selama N menit = dianggap tidak aktif
+IDLE_THRESHOLD_MIN="3"
+# Tidak aktif ≥ N menit dihitung sebagai "jeda alami" (timer mata/gerak direset)
+IDLE_BREAK_MIN="5"
+# Mulai sesi kerja otomatis saat ada aktivitas, dan akhiri setelah idle N menit
+AUTO_WORK_SESSION="1"
+AUTO_STOP_IDLE_MIN="20"
+
+# ── Notifikasi ────────────────────────────────────────────────────
+DESKTOP_NOTIFY="1"
+# Bunyi notifikasi (butuh paplay / canberra-gtk-play)
+NOTIFY_SOUND="0"
+
+# ── Telegram ──────────────────────────────────────────────────────
+# Buat bot lewat @BotFather, lalu: hydrabreak telegram chatid
+TELEGRAM_ENABLED="0"
+TELEGRAM_BOT_TOKEN=""
+TELEGRAM_CHAT_ID=""
+# Kirim juga pengingat ke Telegram (dengan tombol Selesai/Tunda)
+TELEGRAM_REMINDERS="0"
+
+# ── Laporan otomatis ──────────────────────────────────────────────
+DAILY_REPORT_ENABLED="1"
+REPORT_TIME="21:00"
+WEEKLY_REPORT_ENABLED="1"
+# 1=Senin ... 7=Minggu
+WEEKLY_REPORT_DAY="7"
+WEEKLY_REPORT_TIME="21:05"
+# Laporan bulanan dikirim tanggal 1 untuk bulan sebelumnya
+MONTHLY_REPORT_ENABLED="1"
+MONTHLY_REPORT_TIME="21:10"
+# Lampirkan file ekspor pada laporan otomatis
+REPORT_ATTACH_EXPORT="1"
+
+# ── Ekspor ────────────────────────────────────────────────────────
+# Kosong = ~/.local/share/hydrabreak/exports
+EXPORT_DIR=""
+# Kombinasi dari: xlsx (Excel) json md
+EXPORT_FORMATS="xlsx json md"

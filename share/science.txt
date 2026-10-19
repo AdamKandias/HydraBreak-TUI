@@ -1,0 +1,83 @@
+HydraBreak — Dasar Ilmiah Setiap Fitur
+══════════════════════════════════════
+
+HydraBreak adalah pengingat kebiasaan, BUKAN alat medis. Interval default
+adalah pilihan desain aplikasi yang bisa diubah, bukan angka medis universal.
+
+1. JEDA MATA — aturan 20-20-20
+   Setiap 20 menit, lihat objek sejauh ±20 kaki (6 m) selama 20 detik.
+   • Penggunaan layar lama berkaitan dengan digital eye strain: mata kering,
+     pandangan kabur, sakit kepala, dan kelelahan visual. Melihat jauh
+     memberi jeda dari aktivitas fokus dekat (akomodasi).
+   • Catatan jujur: studi "20-20-20 Rule: Are These Numbers Justified?"
+     (Optom Vis Sci, 2023; 30 peserta) tidak menemukan perbedaan signifikan
+     gejala/kecepatan baca antar jadwal jeda yang diuji. Jadi aturan ini
+     layak sebagai pengingat praktis, bukan terapi yang terbukti kuat.
+   → Sumber: Optometry & Vision Science 2023; "Digital Eye Strain — A
+     Comprehensive Review" (2022).
+
+2. HIDRASI
+   • Kebutuhan cairan berbeda per orang: aktivitas, cuaca, makanan, kondisi
+     tubuh. Asupan air total mencakup minuman DAN air dari makanan.
+   • Karena itu target & interval minum bisa diubah atau dimatikan.
+     Orang dengan kondisi medis tertentu mungkin perlu membatasi cairan —
+     ikuti saran tenaga kesehatan.
+   → Sumber: Institute of Medicine, Dietary Reference Intakes for Water,
+     Potassium, Sodium, Chloride, and Sulfate (2005).
+
+3. GERAK — berdiri, berjalan, active microbreak
+   • WHO menganjurkan membatasi perilaku sedentari dan menggantinya dengan
+     aktivitas fisik intensitas apa pun, termasuk ringan.
+   • Tinjauan sistematis active microbreaks (2022): jeda aktivitas ringan
+     ±2–3 menit setiap ±30 menit berpotensi bermanfaat bagi kesejahteraan
+     fisik & mental pekerja kantor. Default HydraBreak: 3 menit / 30 menit.
+   → Sumber: WHO Guidelines on Physical Activity and Sedentary Behaviour
+     (2020); Effects of Active Microbreaks on the Physical and Mental
+     Well-being of Office Workers: A Systematic Review (2022).
+
+4. PEREGANGAN
+   • Peregangan lembut leher, bahu, pergelangan, dan punggung mengurangi
+     postur statis berkepanjangan. Lakukan perlahan, jangan sampai nyeri.
+   • Cochrane (2025): bukti efek jadwal istirahat terhadap nyeri, kelelahan,
+     dan produktivitas masih belum pasti — klaim aplikasi dibuat realistis.
+   → Sumber: Cochrane Database of Systematic Reviews — Work-break
+     interventions for preventing musculoskeletal symptoms and disorders
+     in healthy workers (2025).
+
+5. POSTUR & ERGONOMI
+   • Monitor tepat di depan, bagian atas layar setinggi/di bawah mata,
+     jarak pandang nyaman (±1 lengan); postur netral, bahu rileks,
+     pergelangan lurus, kaki tersangga.
+   • HydraBreak TIDAK mendeteksi postur (tanpa kamera/sensor) — fiturnya
+     berupa checklist ergonomi. Postur terbaik = sering berganti posisi.
+   → Sumber: OSHA eTool Computer Workstations — Monitors & Work Process.
+
+6. KESADARAN DURASI KERJA
+   HydraBreak menampilkan tiga metrik terpisah:
+   • Session time   : durasi sesi kerja (manual / otomatis).
+   • Active estimate: estimasi waktu aktif dari durasi idle desktop
+                      (GNOME Mutter IdleMonitor / xprintidle).
+   • Uninterrupted  : waktu sejak jeda gerak/istirahat terakhir.
+   Waktu sesi ≠ waktu produktif. HydraBreak hanya membaca DURASI idle,
+   tidak pernah membaca atau merekam isi ketikan. Fitur dapat dimatikan.
+
+7. FOKUS & JEDA MENTAL
+   • Sesi fokus berdurasi pilihan pengguna, diikuti jeda singkat.
+   • Jeda mindful: napas perlahan (tarik 4 detik, buang 6 detik).
+   • Catatan energi 1–5 adalah penilaian subjektif pengguna sendiri.
+     HydraBreak tidak mengklaim mampu mendeteksi kelelahan mental.
+
+8. LAPORAN
+   Persentase = penyelesaian pengingat yang tercatat, BUKAN skor kesehatan
+   medis. Data hanya dihitung jika dicatat atau terdeteksi.
+
+REFERENSI
+  [1] 20-20-20 Rule: Are These Numbers Justified? Optom Vis Sci. 2023.
+  [2] Digital Eye Strain — A Comprehensive Review. 2022.
+  [3] WHO Guidelines on Physical Activity and Sedentary Behaviour. 2020.
+  [4] Effects of Active Microbreaks on the Physical and Mental Well-being
+      of Office Workers: A Systematic Review. 2022.
+  [5] Work-break interventions for preventing musculoskeletal symptoms and
+      disorders in healthy workers. Cochrane Database Syst Rev. 2025.
+  [6] Institute of Medicine. Dietary Reference Intakes for Water. 2005.
+  [7] OSHA. Computer Workstations eTool — Monitors; Work Process.

@@ -1,0 +1,13 @@
+[Unit]
+Description=HydraBreak — pengingat wellness & pelacak sesi kerja
+Documentation=file://@HB_ROOT@/README.md
+
+[Service]
+Type=simple
+ExecStart=@HB_BIN@ daemon
+Restart=on-failure
+RestartSec=10
+Environment=HB_SOURCE=daemon
+
+[Install]
+WantedBy=default.target

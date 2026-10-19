@@ -1,0 +1,88 @@
+-- HydraBreak — skema database SQLite
+-- Lokasi default: ~/.local/share/hydrabreak/hydrabreak.sqlite3
+-- Semua waktu teks disimpan dalam waktu lokal (format 'YYYY-MM-DD HH:MM:SS').
+
+PRAGMA foreign_keys = ON;
+
+-- Log seluruh aktivitas (event log). Satu baris = satu kejadian.
+--   event_type : water | eye | move | stretch | posture | break | focus
+--                | longwork | mood | idle_break
+--   status     : completed | skipped | snoozed | notified | interrupted
+--   source     : cli | tui | telegram | notify | daemon | auto | demo
+CREATE TABLE IF NOT EXISTS events (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_type   TEXT    NOT NULL,
+    status       TEXT    NOT NULL DEFAULT 'completed',
+    amount_ml    INTEGER,
+    duration_sec INTEGER,
+    value        INTEGER,
+    source       TEXT    NOT NULL DEFAULT 'cli',
+    note         TEXT,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_events_created ON events(created_at);
+CREATE INDEX IF NOT EXISTS idx_events_type    ON events(event_type, created_at);
+
+-- Sesi kerja (manual lewat `work start/stop` atau otomatis oleh daemon).
+CREATE TABLE IF NOT EXISTS work_sessions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at  TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
+    ended_at    TEXT,
+    active_sec  INTEGER NOT NULL DEFAULT 0,   -- estimasi waktu aktif (input terdeteksi)
+    source      TEXT    NOT NULL DEFAULT 'cli',
+    note        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_started ON work_sessions(started_at);
+
+-- Status tiap jenis pengingat (epoch detik).
+CREATE TABLE IF NOT EXISTS reminder_state (
+    reminder          TEXT PRIMARY KEY,
+    last_notified_at  INTEGER NOT NULL DEFAULT 0,
+    last_done_at      INTEGER NOT NULL DEFAULT 0,
+    snooze_until      INTEGER NOT NULL DEFAULT 0
+);
+
+-- Key-value untuk state aplikasi: offset Telegram, laporan terkirim,
+-- sesi fokus berjalan, heartbeat daemon, mode jangan ganggu, dll.
+CREATE TABLE IF NOT EXISTS app_state (
+    key   TEXT PRIMARY KEY,
+    value TEXT
+);
+
+-- Ringkasan event per hari.
+CREATE VIEW IF NOT EXISTS v_event_daily AS
+SELECT
+    date(created_at) AS day,
+    SUM(CASE WHEN event_type='water' AND status='completed' THEN COALESCE(amount_ml,0) ELSE 0 END) AS water_ml,
+    SUM(event_type='water'   AND status='completed') AS water_count,
+    SUM(event_type='water'   AND status='notified')  AS water_reminders,
+    SUM(event_type='eye'     AND status='completed') AS eye_done,
+    SUM(event_type='eye'     AND status='notified')  AS eye_reminders,
+    SUM(event_type='move'    AND status='completed') AS move_done,
+    SUM(event_type='move'    AND status='notified')  AS move_reminders,
+    SUM(event_type='stretch' AND status='completed') AS stretch_done,
+    SUM(event_type='stretch' AND status='notified')  AS stretch_reminders,
+    SUM(event_type='posture' AND status='completed') AS posture_done,
+    SUM(event_type='posture' AND status='notified')  AS posture_reminders,
+    SUM(event_type='break'   AND status='completed') AS break_done,
+    SUM(event_type='idle_break')                     AS idle_breaks,
+    SUM(event_type='focus'   AND status='completed') AS focus_done,
+    SUM(event_type='focus'   AND status='interrupted') AS focus_interrupted,
+    SUM(CASE WHEN event_type='focus' AND status IN ('completed','interrupted') THEN COALESCE(duration_sec,0) ELSE 0 END) AS focus_sec,
+    SUM(status='skipped') AS skipped,
+    SUM(status='snoozed') AS snoozed,
+    ROUND(AVG(CASE WHEN event_type='mood' THEN value END), 1) AS energy_avg
+FROM events
+GROUP BY date(created_at);
+
+-- Ringkasan sesi kerja per hari (sesi dihitung pada tanggal mulainya).
+CREATE VIEW IF NOT EXISTS v_work_daily AS
+SELECT
+    date(started_at) AS day,
+    COUNT(*)         AS sessions,
+    SUM(MAX(0, strftime('%s', COALESCE(ended_at, datetime('now','localtime'))) - strftime('%s', started_at))) AS work_sec,
+    SUM(active_sec)  AS active_sec
+FROM work_sessions
+GROUP BY date(started_at);
+
+PRAGMA user_version = 1;

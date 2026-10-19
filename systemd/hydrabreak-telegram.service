@@ -1,0 +1,14 @@
+[Unit]
+Description=HydraBreak — bot Telegram (perintah & laporan)
+Documentation=file://@HB_ROOT@/README.md
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=@HB_BIN@ bot
+Restart=on-failure
+RestartSec=15
+Environment=HB_SOURCE=telegram
+
+[Install]
+WantedBy=default.target

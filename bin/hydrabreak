@@ -1,0 +1,334 @@
+#!/usr/bin/env bash
+# HydraBreak — Personal Wellness Reminder & Habit Tracker untuk Linux
+# Drink. Move. Rest. Repeat.
+
+set -o pipefail
+
+# Cari direktori proyek walau dipanggil lewat symlink (~/.local/bin/hydrabreak)
+hb_resolve() {
+    local p=$1 d
+    while [[ -L $p ]]; do
+        d=$(cd -P "$(dirname "$p")" && pwd)
+        p=$(readlink "$p")
+        [[ $p == /* ]] || p="$d/$p"
+    done
+    cd -P "$(dirname "$p")" && pwd
+}
+HB_BIN_DIR=$(hb_resolve "${BASH_SOURCE[0]}")
+HB_ROOT=$(cd "$HB_BIN_DIR/.." && pwd)
+HB_BIN="$HB_BIN_DIR/hydrabreak"
+
+for _m in core activity reports exporter xlsx notify telegram daemon tui; do
+    # shellcheck disable=SC1090
+    . "$HB_ROOT/lib/$_m.sh"
+done
+unset _m
+
+hb_usage() {
+    cat <<EOF
+${C_BOLD}HydraBreak v$HB_VERSION${C_RESET} — Drink. Move. Rest. Repeat.
+
+${C_BOLD}PENGGUNAAN${C_RESET}
+  hydrabreak                         buka TUI (dashboard interaktif)
+  hydrabreak status                  status sesi, statistik hari ini, pengingat berikutnya
+
+${C_BOLD}MENCATAT${C_RESET}
+  hydrabreak log water [ml] [catatan]       catat minum (default ${WATER_DEFAULT_ML:-250} ml)
+  hydrabreak done <jenis> [catatan]         eye | move | stretch | posture | break | water
+  hydrabreak skip <jenis>                   lewati pengingat
+  hydrabreak snooze <jenis> [menit]         tunda pengingat
+  hydrabreak mood <1-5> [catatan]           catat tingkat energi (subjektif)
+  hydrabreak work start|stop|status         sesi kerja
+  hydrabreak focus start [menit]|stop|status  sesi fokus
+  hydrabreak dnd <menit>|off                jangan ganggu
+
+${C_BOLD}LAPORAN & EKSPOR${C_RESET}
+  hydrabreak report daily [YYYY-MM-DD]
+  hydrabreak report weekly [tgl-akhir]      7 hari terakhir
+  hydrabreak report monthly [YYYY-MM]
+  hydrabreak report range <awal> <akhir>
+  hydrabreak export <daily|weekly|monthly|range> [xlsx|json|md|all] [tgl] [tgl-akhir]
+
+${C_BOLD}TELEGRAM${C_RESET}
+  hydrabreak telegram setup                 panduan interaktif token & chat id
+  hydrabreak telegram chatid                tampilkan chat id dari pesan terbaru
+  hydrabreak telegram test                  kirim pesan uji
+  hydrabreak telegram send <daily|weekly|monthly>
+  hydrabreak bot                            jalankan bot (long polling)
+
+${C_BOLD}LAYANAN & SISTEM${C_RESET}
+  hydrabreak daemon [--once]                jalankan daemon pengingat
+  hydrabreak install-service                pasang & aktifkan systemd --user
+  hydrabreak uninstall-service
+  hydrabreak service-status
+  hydrabreak doctor                         cek dependensi & lingkungan
+  hydrabreak config show|edit|path|set KEY VALUE|get KEY
+  hydrabreak demo seed [hari] | demo clear  data contoh untuk presentasi
+  hydrabreak version
+
+Data   : $HB_DB
+Config : $HB_CONFIG_FILE
+EOF
+}
+
+# ── Perintah ──────────────────────────────────────────────────────
+cmd_done() {
+    local t note
+    t=$(hb_norm_type "${1:-}"); shift || true
+    [[ -n $t ]] || hb_die "Jenis tidak dikenal. Pilih: eye move stretch posture break water"
+    case $t in
+        water) hb_log_water "${1:-$WATER_DEFAULT_ML}" "${*:2}"; hb_ok "Minum ${1:-$WATER_DEFAULT_ML} ml tercatat" ;;
+        focus) hb_die "Gunakan 'hydrabreak focus start|stop'" ;;
+        longwork) hb_die "longwork bukan aktivitas; catat 'move' atau 'break'" ;;
+        *) note="$*"; hb_mark_done "$t" "$note"; hb_ok "$(hb_type_label "$t") tercatat" ;;
+    esac
+}
+
+cmd_work() {
+    case ${1:-status} in
+        start) if hb_work_start "${*:2}"; then hb_ok "Sesi kerja dimulai"; else hb_warn "Sesi kerja sudah berjalan"; fi ;;
+        stop)  if hb_work_stop; then hb_ok "Sesi kerja diakhiri"; else hb_warn "Tidak ada sesi kerja aktif"; fi ;;
+        status) hb_status_text ;;
+        *) hb_die "Gunakan: work start|stop|status" ;;
+    esac
+}
+
+cmd_focus() {
+    case ${1:-status} in
+        start)
+            [[ -n $(hb_work_current) ]] || hb_work_start
+            if hb_focus_start "${2:-$FOCUS_DURATION_MIN}"; then hb_ok "Fokus ${2:-$FOCUS_DURATION_MIN} menit dimulai"
+            else hb_warn "Sesi fokus sudah berjalan"; fi ;;
+        stop) if hb_focus_finish stop; then hb_ok "Sesi fokus dihentikan"; else hb_warn "Tidak ada sesi fokus"; fi ;;
+        status)
+            hb_focus_finish complete && hb_ok "Sesi fokus selesai & tercatat"
+            local f; f=$(hb_focus_current)
+            if [[ -n $f ]]; then
+                local s=${f%%"$HB_SEP"*} m=${f##*"$HB_SEP"}
+                echo "Fokus berjalan: sisa $(hb_fmt_countdown $((s + m * 60 - $(hb_now)))) dari $m menit"
+            else echo "Tidak ada sesi fokus."; fi ;;
+        *) hb_die "Gunakan: focus start [menit] | stop | status" ;;
+    esac
+}
+
+cmd_config() {
+    case ${1:-show} in
+        show) hb_config_init; grep -v '^[[:space:]]*#' "$HB_CONFIG_FILE" | grep -v '^[[:space:]]*$' |
+                  sed -E 's/^(TELEGRAM_BOT_TOKEN=").{6,}(.{4}")$/\1••••••\2/' ;;
+        path) echo "$HB_CONFIG_FILE" ;;
+        edit) hb_config_init; "${EDITOR:-nano}" "$HB_CONFIG_FILE" ;;
+        get)  [[ -n ${2:-} ]] || hb_die "Gunakan: config get KEY"; eval "echo \"\${$2:-}\"" ;;
+        set)  [[ -n ${2:-} ]] || hb_die "Gunakan: config set KEY VALUE"
+              grep -q "^$2=" "$HB_ROOT/config/config.example" || hb_warn "$2 bukan kunci standar (tetap disimpan)"
+              hb_config_set "$2" "${*:3}"; hb_ok "$2 disimpan" ;;
+        *) hb_die "Gunakan: config show|edit|path|get|set" ;;
+    esac
+}
+
+cmd_telegram() {
+    hb_has jq || hb_die "jq belum terpasang. Jalankan: sudo apt install jq"
+    case ${1:-} in
+        chatid) hb_tg_chatid ;;
+        test)   hb_tg_configured || hb_die "Isi TELEGRAM_BOT_TOKEN & TELEGRAM_CHAT_ID dulu (hydrabreak telegram setup)"
+                hb_tg_send "✅ HydraBreak terhubung! Ketik /help untuk daftar perintah." && hb_ok "Pesan uji terkirim" ;;
+        send)   hb_tg_send_report "${2:-daily}" "${3:-}" && hb_ok "Laporan ${2:-daily} terkirim" ;;
+        setup)
+            echo "1) Buka Telegram, chat @BotFather, kirim /newbot, lalu salin token."
+            printf 'Token bot: '; IFS= read -r tok
+            [[ -n $tok ]] || hb_die "Token kosong"
+            hb_config_set TELEGRAM_BOT_TOKEN "$tok"
+            echo "2) Buka bot kamu di Telegram dan kirim /start. Tekan Enter jika sudah."
+            IFS= read -r _
+            local out first; out=$(hb_tg_chatid) || exit 1
+            echo "$out"
+            first=$(printf '%s\n' "$out" | awk -F'\t' '/^-?[0-9]+\t/{print $1; exit}')
+            printf 'Chat ID [%s]: ' "$first"; IFS= read -r cid; cid=${cid:-$first}
+            hb_config_set TELEGRAM_CHAT_ID "$cid"
+            hb_config_set TELEGRAM_ENABLED 1
+            hb_tg_send "✅ HydraBreak terhubung! Ketik /help untuk daftar perintah." && hb_ok "Telegram siap. Jalankan 'hydrabreak install-service' untuk bot & laporan otomatis." ;;
+        *) hb_die "Gunakan: telegram setup|chatid|test|send <periode>" ;;
+    esac
+}
+
+hb_systemd_dir() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; }
+
+cmd_install_service() {
+    hb_has systemctl || hb_die "systemctl tidak ditemukan (butuh systemd)."
+    local dir u; dir=$(hb_systemd_dir); mkdir -p "$dir"
+    for u in hydrabreak-daemon hydrabreak-telegram; do
+        sed -e "s|@HB_BIN@|$HB_BIN|g" -e "s|@HB_ROOT@|$HB_ROOT|g" "$HB_ROOT/systemd/$u.service" > "$dir/$u.service"
+    done
+    # Pastikan notifikasi & deteksi idle bisa mengakses sesi desktop
+    systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR 2>/dev/null || true
+    systemctl --user daemon-reload
+    systemctl --user enable --now hydrabreak-daemon.service && hb_ok "hydrabreak-daemon aktif"
+    if hb_tg_configured; then
+        systemctl --user enable --now hydrabreak-telegram.service && hb_ok "hydrabreak-telegram aktif"
+        systemctl --user restart hydrabreak-telegram.service
+    else
+        hb_warn "Telegram belum dikonfigurasi — bot tidak diaktifkan. Setelah 'hydrabreak telegram setup', jalankan install-service lagi."
+    fi
+    systemctl --user restart hydrabreak-daemon.service
+    hb_info "Log: journalctl --user -u hydrabreak-daemon -f"
+}
+
+cmd_uninstall_service() {
+    hb_has systemctl || hb_die "systemctl tidak ditemukan."
+    local dir u; dir=$(hb_systemd_dir)
+    for u in hydrabreak-daemon hydrabreak-telegram; do
+        systemctl --user disable --now "$u.service" 2>/dev/null || true
+        rm -f "$dir/$u.service"
+    done
+    systemctl --user daemon-reload
+    hb_ok "Layanan HydraBreak dihapus (data tetap tersimpan)"
+}
+
+cmd_doctor() {
+    local ok=0 c v
+    echo "${C_BOLD}HydraBreak doctor${C_RESET}"
+    for c in bash sqlite3 curl jq zip notify-send less; do
+        if hb_has "$c"; then
+            v=""
+            case $c in
+                sqlite3) v=$(sqlite3 --version | awk '{print $1}') ;;
+                bash) v=$BASH_VERSION ;;
+                jq) v=$(jq --version) ;;
+            esac
+            hb_ok "$c ${C_DIM}$v${C_RESET}"
+        else
+            case $c in
+                notify-send) hb_warn "notify-send tidak ada → sudo apt install libnotify-bin" ;;
+                less) hb_warn "less tidak ada (opsional)" ;;
+                *) hb_warn "$c tidak ada → sudo apt install $c"; ok=1 ;;
+            esac
+        fi
+    done
+    if hb_has sqlite3; then
+        v=$(sqlite3 :memory: "SELECT sqlite_version();")
+        [[ $(printf '%s\n3.33.0\n' "$v" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 3.33.0 ]] \
+            && hb_ok "SQLite ≥ 3.33 (mode JSON tersedia)" || hb_warn "SQLite $v < 3.33: ekspor JSON tidak tersedia"
+    fi
+    hb_has notify-send && { hb_notify_supports_actions && hb_ok "Notifikasi dengan tombol aksi didukung" || hb_info "notify-send tanpa --action (tombol Selesai/Tunda tidak tersedia)"; }
+    hb_info "Deteksi idle: $(hb_idle_method) → $(hb_idle_seconds) detik"
+    hb_info "Database: $HB_DB ($(hb_sql "SELECT COUNT(*) FROM events;") event)"
+    hb_info "Config  : $HB_CONFIG_FILE"
+    if hb_daemon_running; then hb_ok "Daemon berjalan"; else hb_warn "Daemon tidak berjalan (hydrabreak install-service)"; fi
+    if hb_tg_configured; then
+        local me; me=$(HB_TG_POLL_TIMEOUT=0 hb_tg_api getMe 2>/dev/null)
+        if hb_tg_ok "$me"; then hb_ok "Telegram bot: @$(printf '%s' "$me" | jq -r .result.username) (enabled=$TELEGRAM_ENABLED)"
+        else hb_warn "Token Telegram tidak valid / tidak bisa terhubung"; fi
+    else
+        hb_info "Telegram belum dikonfigurasi"
+    fi
+    return $ok
+}
+
+cmd_demo() {
+    case ${1:-} in
+        seed)
+            local days=${2:-7} d i j sql="BEGIN;" start hours n done_n t
+            hb_is_int "$days" && (( days >= 1 && days <= 90 )) || hb_die "Jumlah hari 1–90"
+            for ((i = days; i >= 1; i--)); do
+                d=$(hb_date_add "$(hb_today)" "-$i days")
+                start=$(( 8 * 60 + RANDOM % 90 ))           # mulai 08:00–09:30
+                hours=$(( 4 + RANDOM % 5 ))                  # 4–8 jam
+                sql+="INSERT INTO work_sessions(started_at,ended_at,active_sec,source,note) VALUES(
+                      datetime('$d','+$start minutes'), datetime('$d','+$((start + hours * 60)) minutes'),
+                      $(( hours * 3600 * (70 + RANDOM % 25) / 100 )),'demo','demo');"
+                for t in eye move stretch posture water; do
+                    case $t in
+                        eye) n=$(( hours * 3 )) ;; move) n=$(( hours * 2 )) ;;
+                        water) n=$(( hours + 1 )) ;; *) n=$(( hours / 2 + 1 )) ;;
+                    esac
+                    done_n=$(( n * (45 + RANDOM % 50) / 100 ))
+                    for ((j = 0; j < n; j++)); do
+                        local at=$(( start + (j + 1) * hours * 60 / (n + 1) ))
+                        sql+="INSERT INTO events(event_type,status,source,created_at) VALUES('$t','notified','demo',datetime('$d','+$at minutes'));"
+                        if (( j < done_n )); then
+                            if [[ $t == water ]]; then
+                                sql+="INSERT INTO events(event_type,status,amount_ml,source,created_at) VALUES('water','completed',$(( (RANDOM % 3 + 1) * 100 + 50 )),'demo',datetime('$d','+$((at + 2)) minutes'));"
+                            else
+                                sql+="INSERT INTO events(event_type,status,source,created_at) VALUES('$t','completed','demo',datetime('$d','+$((at + 1)) minutes'));"
+                            fi
+                        elif (( RANDOM % 2 )); then
+                            sql+="INSERT INTO events(event_type,status,source,created_at) VALUES('$t','skipped','demo',datetime('$d','+$((at + 1)) minutes'));"
+                        fi
+                    done
+                done
+                for ((j = 0; j < hours / 2; j++)); do
+                    sql+="INSERT INTO events(event_type,status,duration_sec,source,created_at) VALUES('focus','completed',3000,'demo',datetime('$d','+$((start + 60 + j * 110)) minutes'));"
+                done
+                sql+="INSERT INTO events(event_type,status,duration_sec,source,created_at) VALUES('idle_break','completed',$(( 600 + RANDOM % 1800 )),'demo',datetime('$d','+$((start + 180)) minutes'));"
+                sql+="INSERT INTO events(event_type,status,value,source,created_at) VALUES('mood','completed',$(( RANDOM % 3 + 3 )),'demo',datetime('$d','+$((start + 240)) minutes'));"
+            done
+            sql+="COMMIT;"
+            hb_sql "$sql" && hb_ok "Data demo $days hari dibuat (source=demo). Hapus dengan: hydrabreak demo clear" ;;
+        clear)
+            hb_sql "DELETE FROM events WHERE source='demo'; DELETE FROM work_sessions WHERE source='demo';"
+            hb_ok "Data demo dihapus" ;;
+        *) hb_die "Gunakan: demo seed [hari] | demo clear" ;;
+    esac
+}
+
+# ── Main ──────────────────────────────────────────────────────────
+main() {
+    local cmd=${1:-}
+    [[ $# -gt 0 ]] && shift
+    case $cmd in
+        -h|--help|help) hb_config_load; hb_usage; return ;;
+        -v|--version|version) echo "HydraBreak $HB_VERSION"; return ;;
+    esac
+    hb_config_init
+    hb_config_load
+    hb_db_init
+
+    case $cmd in
+        ""|tui|ui) tui_main ;;
+        status|stats) hb_status_text ;;
+        log)
+            case ${1:-} in
+                water|air|minum) shift; hb_log_water "${1:-$WATER_DEFAULT_ML}" "${*:2}"; hb_ok "Minum ${1:-$WATER_DEFAULT_ML} ml tercatat" ;;
+                mood) shift; hb_log_mood "${1:-}" "${*:2}"; hb_ok "Energi tercatat" ;;
+                *) cmd_done "$@" ;;
+            esac ;;
+        water|drink|minum) hb_log_water "${1:-$WATER_DEFAULT_ML}" "${*:2}"; hb_ok "Minum ${1:-$WATER_DEFAULT_ML} ml tercatat" ;;
+        done) cmd_done "$@" ;;
+        skip|snooze)
+            local t; t=$(hb_norm_type "${1:-}")
+            [[ -n $t && $t != focus && $t != break ]] || hb_die "Jenis tidak dikenal: ${1:-}"
+            if [[ $cmd == skip ]]; then hb_mark_skip "$t"; hb_ok "$(hb_type_label "$t") dilewati"
+            else hb_mark_snooze "$t" "${2:-$SNOOZE_MIN}"; hb_ok "$(hb_type_label "$t") ditunda ${2:-$SNOOZE_MIN} menit"; fi ;;
+        mood) hb_log_mood "${1:-}" "${*:2}"; hb_ok "Energi ${1} /5 tercatat" ;;
+        work) cmd_work "$@" ;;
+        focus) cmd_focus "$@" ;;
+        dnd) hb_dnd_set "${1:-60}"; [[ ${1:-} == off ]] && hb_ok "DND dimatikan" || hb_ok "Jangan ganggu ${1:-60} menit" ;;
+        report) hb_report "${1:-daily}" "${2:-}" "${3:-}" ;;
+        export)
+            # Argumen setelah periode boleh berurutan bebas: format & tanggal
+            local p=${1:-daily} f="" a="" b="" x
+            shift || true
+            for x in "$@"; do
+                if [[ $x =~ ^(xlsx|excel|csv|json|md|markdown|all)(,(xlsx|excel|csv|json|md|markdown))*$ ]]; then f=$x
+                elif [[ -z $a ]]; then a=$x
+                else b=$x; fi
+            done
+            local out; out=$(hb_export "$p" "$f" "$a" "$b") || exit 1
+            hb_ok "Ekspor selesai:"; printf '%s\n' "$out" | sed 's/^/  /' ;;
+        telegram|tg) cmd_telegram "$@" ;;
+        bot) hb_bot_loop ;;
+        daemon)
+            if [[ ${1:-} == --once ]]; then HB_SOURCE=daemon hb_daemon_tick; hb_ok "Satu tick daemon dijalankan"
+            else hb_daemon; fi ;;
+        install-service) cmd_install_service ;;
+        uninstall-service) cmd_uninstall_service ;;
+        service-status)
+            systemctl --user --no-pager status hydrabreak-daemon.service hydrabreak-telegram.service 2>/dev/null || true ;;
+        doctor) cmd_doctor ;;
+        config) cmd_config "$@" ;;
+        init) hb_ok "Konfigurasi: $HB_CONFIG_FILE"; hb_ok "Database  : $HB_DB" ;;
+        demo) cmd_demo "$@" ;;
+        *) hb_warn "Perintah tidak dikenal: $cmd"; echo; hb_usage; exit 1 ;;
+    esac
+}
+
+main "$@"
