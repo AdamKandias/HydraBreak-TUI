@@ -24,7 +24,9 @@ echo
 
 # 1) Dependensi
 need=()
-command -v sqlite3     >/dev/null || need+=(sqlite3)
+if ! command -v sqlite3 >/dev/null; then
+    command -v python3 >/dev/null && python3 -c 'import sqlite3' 2>/dev/null || need+=(python3)
+fi
 command -v curl        >/dev/null || need+=(curl)
 command -v jq          >/dev/null || need+=(jq)
 command -v zip         >/dev/null || need+=(zip)
@@ -37,7 +39,8 @@ if (( ${#need[@]} )); then
         warn "Pasang manual lalu jalankan installer lagi."; exit 1
     fi
 fi
-ok "Dependensi lengkap (bash, sqlite3, curl, jq, zip, notify-send)"
+if command -v sqlite3 >/dev/null; then db_backend="sqlite3 CLI"; else db_backend="Python sqlite3"; fi
+ok "Dependensi lengkap (database: $db_backend; curl, jq, zip, notify-send)"
 command -v xprintidle >/dev/null || say "Opsional (X11 non-GNOME): sudo apt install xprintidle  — untuk deteksi idle"
 
 # 2) Executable & symlink

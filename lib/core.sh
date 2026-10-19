@@ -23,10 +23,13 @@ HB_SOURCE="${HB_SOURCE:-cli}"
 if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
     C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
     C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'
-    C_BLUE=$'\033[34m'; C_MAGENTA=$'\033[35m'; C_CYAN=$'\033[36m'
+    C_BLUE=$'\033[38;5;45m'; C_MAGENTA=$'\033[38;5;213m'; C_CYAN=$'\033[38;5;51m'
+    C_ORANGE=$'\033[38;5;214m'; C_LIME=$'\033[38;5;118m'; C_WHITE=$'\033[38;5;255m'
+    BG_CYAN=$'\033[48;5;30m'; BG_MAGENTA=$'\033[48;5;90m'; BG_RED=$'\033[48;5;124m'
 else
     C_RESET=""; C_BOLD=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""
-    C_BLUE=""; C_MAGENTA=""; C_CYAN=""
+    C_BLUE=""; C_MAGENTA=""; C_CYAN=""; C_ORANGE=""; C_LIME=""; C_WHITE=""
+    BG_CYAN=""; BG_MAGENTA=""; BG_RED=""
 fi
 
 hb_log()  { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
@@ -104,18 +107,74 @@ hb_config_set() {
 # ── SQLite ────────────────────────────────────────────────────────
 HB_SEP=$'\x1f'
 
+hb_python_sql() {
+    local mode=$1 sql=$2
+    HB_SQL_MODE="$mode" HB_SQL="$sql" HB_SQL_SEP="$HB_SEP" python3 - "$HB_DB" <<'PY'
+import csv
+import json
+import os
+import sqlite3
+import sys
+
+mode = os.environ["HB_SQL_MODE"]
+sql = os.environ["HB_SQL"]
+separator = os.environ["HB_SQL_SEP"]
+connection = sqlite3.connect(sys.argv[1], timeout=5, isolation_level=None)
+connection.execute("PRAGMA busy_timeout=5000")
+statements = []
+buffer = ""
+for character in sql:
+    buffer += character
+    if character == ";" and sqlite3.complete_statement(buffer):
+        statements.append(buffer)
+        buffer = ""
+if buffer.strip():
+    statements.append(buffer)
+
+cursor = None
+try:
+    for statement in statements:
+        cursor = connection.execute(statement)
+    rows = cursor.fetchall() if cursor and cursor.description else []
+    columns = [item[0] for item in cursor.description] if cursor and cursor.description else []
+    if mode == "json":
+        print(json.dumps([dict(zip(columns, row)) for row in rows], ensure_ascii=False, separators=(",", ":")))
+    elif mode == "csv":
+        writer = csv.writer(sys.stdout, lineterminator="\n")
+        writer.writerow(columns)
+        writer.writerows(rows)
+    else:
+        for row in rows:
+            print(separator.join("" if value is None else str(value) for value in row))
+    connection.commit()
+except Exception:
+    connection.rollback()
+    raise
+finally:
+    connection.close()
+PY
+}
+
 # hb_sql "SQL"  → output baris, kolom dipisah \x1f
 hb_sql() {
-    sqlite3 -batch -noheader -separator "$HB_SEP" -cmd ".timeout 5000" "$HB_DB" "$1"
+    if hb_has sqlite3; then
+        sqlite3 -batch -noheader -separator "$HB_SEP" -cmd ".timeout 5000" "$HB_DB" "$1"
+    else
+        hb_python_sql plain "$1"
+    fi
 }
 
 # hb_sql_mode MODE "SQL" → MODE: csv | json (dengan header)
 hb_sql_mode() {
     local mode=$1 sql=$2
-    case $mode in
-        csv)  sqlite3 -batch -header -csv  -cmd ".timeout 5000" "$HB_DB" "$sql" ;;
-        json) sqlite3 -batch -json         -cmd ".timeout 5000" "$HB_DB" "$sql" ;;
-    esac
+    if hb_has sqlite3; then
+        case $mode in
+            csv)  sqlite3 -batch -header -csv -cmd ".timeout 5000" "$HB_DB" "$sql" ;;
+            json) sqlite3 -batch -json -cmd ".timeout 5000" "$HB_DB" "$sql" ;;
+        esac
+    else
+        hb_python_sql "$mode" "$sql"
+    fi
 }
 
 # Kutip string untuk SQL: O'Neil → 'O''Neil' ; kosong → NULL
@@ -129,15 +188,21 @@ hb_q() {
 hb_qi() { if hb_is_int "${1:-}"; then printf '%s' "$1"; else printf 'NULL'; fi; }
 
 hb_db_init() {
-    hb_has sqlite3 || hb_die "sqlite3 belum terpasang. Jalankan: sudo apt install sqlite3"
+    hb_has sqlite3 || hb_has python3 || hb_die "Butuh sqlite3 CLI atau Python 3 dengan modul sqlite3."
+    if ! hb_has sqlite3; then
+        python3 -c 'import sqlite3' 2>/dev/null || hb_die "Modul sqlite3 Python tidak tersedia."
+    fi
     mkdir -p "$HB_DATA_DIR" "$HB_RUN_DIR"
     local ver=0
     if [[ -f $HB_DB ]]; then
         ver=$(hb_sql "PRAGMA user_version;" 2>/dev/null || echo 0)
     fi
     if [[ ${ver:-0} -lt $HB_SCHEMA_VERSION ]]; then
-        sqlite3 -batch -cmd ".timeout 5000" "$HB_DB" < "$HB_SCHEMA" >/dev/null \
-            || hb_die "Gagal membuat database di $HB_DB"
+        if hb_has sqlite3; then
+            sqlite3 -batch -cmd ".timeout 5000" "$HB_DB" < "$HB_SCHEMA" >/dev/null
+        else
+            hb_python_sql plain "$(<"$HB_SCHEMA")" >/dev/null
+        fi || hb_die "Gagal membuat database di $HB_DB"
         hb_sql "PRAGMA journal_mode=WAL;" >/dev/null
         chmod 600 "$HB_DB" 2>/dev/null || true
     fi

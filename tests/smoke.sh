@@ -15,7 +15,26 @@ check() {  # check "deskripsi" perintah...
     if "$@" >/dev/null 2>&1; then pass=$((pass + 1)); echo "  ✔ $d"
     else fail=$((fail + 1)); echo "  ✘ $d"; fi
 }
-q() { sqlite3 "$DB" "$1"; }
+q() {
+    if command -v sqlite3 >/dev/null; then
+        sqlite3 "$DB" "$1"
+    else
+        python3 -c 'import sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+buffer = ""
+cursor = None
+for line in sys.argv[2].splitlines(keepends=True):
+    buffer += line
+    if sqlite3.complete_statement(buffer):
+        cursor = connection.execute(buffer)
+        buffer = ""
+if buffer.strip():
+    cursor = connection.execute(buffer)
+rows = cursor.fetchall() if cursor and cursor.description else []
+connection.commit()
+print("\n".join("|".join("" if value is None else str(value) for value in row) for row in rows))' "$DB" "$1"
+    fi
+}
 eq() { [[ "$(q "$1")" == "$2" ]]; }
 
 echo "HydraBreak smoke test ($HYDRABREAK_HOME)"
