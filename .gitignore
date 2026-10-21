@@ -1,3 +1,4 @@
 .DS_Store
 exports/
 *.sqlite3*
+__pycache__/

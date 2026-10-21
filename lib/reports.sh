@@ -105,6 +105,8 @@ $(hb_fmt_date_long "$d")
 EOF
     [[ -n $T_energy_avg ]] && echo "⚡ Energi rata-rata: $T_energy_avg / 5"
     echo "📈 Konsistensi kebiasaan: $(hb_consistency)"
+    hb_apps_report_section "$d" "$d" 5
+    hb_vision_report_section "$d" "$d"
     echo
     echo "Catatan: angka di atas adalah indikator pencatatan & kebiasaan, bukan penilaian medis."
 }
@@ -161,6 +163,8 @@ EOF
     if [[ -n $most_skip ]]; then
         echo "⚠ Paling sering dilewati : $(hb_type_label "${most_skip%%"$HB_SEP"*}") (${most_skip##*"$HB_SEP"}x)"
     fi
+    hb_apps_report_section "$s" "$e" 8
+    hb_vision_report_section "$s" "$e"
     echo
     echo "Catatan: skor konsistensi = persentase pengingat yang diselesaikan, bukan skor kesehatan klinis."
 }
@@ -220,6 +224,13 @@ hb_status_text() {
     if [[ -n $f ]]; then
         local fs=${f%%"$HB_SEP"*} fm=${f##*"$HB_SEP"}
         echo "🎯 Fokus berjalan: sisa $(hb_fmt_countdown $((fs + fm * 60 - now)))"
+    fi
+    if [[ $APP_TRACKING == 1 ]]; then
+        local top; top=$(hb_apps_top_line "$(hb_today)" 3)
+        [[ -n $top ]] && echo "💻 Aplikasi hari ini: $top"
+    fi
+    if [[ $VISION_ENABLED == 1 ]] && hb_vision_active; then
+        echo "📷 Kamera: $([[ $V_present == 1 ]] && echo "hadir · ${V_distance:-?} cm · postur ${V_posture:-?}" || echo "tidak di depan layar")"
     fi
     hb_dnd_active && echo "🔕 Jangan ganggu sampai $(hb_sql "SELECT time($(hb_dnd_until),'unixepoch','localtime');")"
     base=$(hb_reminder_base)

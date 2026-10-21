@@ -1,0 +1,4 @@
+# HydraBreak Vision — mode lite (semua versi Python 3): deteksi wajah OpenCV saja
+# OpenCV 5 menghapus Haar cascade → kunci ke 4.x (wheel abi3, jalan di Python 3.8–3.14)
+opencv-python>=4.8,<5
+numpy

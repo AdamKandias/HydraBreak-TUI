@@ -26,7 +26,9 @@ hb_fire_reminder() {
 # Pelacakan sesi kerja & idle. Variabel: HB_IDLE (detik, -1 = tidak diketahui)
 hb_tick_session() {
     local now=$1 elapsed=$2 cur peak thr
-    HB_IDLE=$(hb_idle_seconds)
+    # Idle dari sensor (aliran daemon) atau dibaca langsung; kamera (bila aktif) lebih akurat
+    HB_IDLE=${HB_IDLE_SAMPLE:-$(hb_idle_seconds)}
+    HB_IDLE=$(hb_vision_effective_idle "$HB_IDLE")
     cur=$(hb_work_current)
     thr=$((IDLE_THRESHOLD_MIN * 60))
     if (( HB_IDLE < 0 )); then
@@ -67,6 +69,8 @@ hb_tick_reminders() {
     hb_rs_load
     for r in $HB_REMINDER_TYPES; do
         hb_reminder_enabled "$r" || continue
+        # Saat kamera aktif, postur dipantau langsung → pengingat berkala postur tidak perlu
+        [[ $r == posture && $VISION_POSTURE == 1 ]] && hb_vision_active && continue
         due=$(hb_reminder_due_in "$r" "$now" "$base")
         (( due > 0 )) && continue
         extra=""
@@ -126,12 +130,28 @@ hb_daemon_tick() {
     (( elapsed < 0 || elapsed > HB_TICK_SEC * 3 )) && elapsed=$HB_TICK_SEC   # setelah suspend
     hb_state_set daemon_heartbeat "$now"
     hb_tick_session "$now" "$elapsed"
+    hb_tick_vision "$now"
     hb_tick_reminders "$now"
     hb_tick_reports
 }
 
+# Satu sampel sensor (dipakai `daemon --once` & pengujian)
+hb_sample_once() {
+    local idle apps
+    idle=$(hb_idle_seconds)
+    if hb_is_windowsish && [[ -z ${HB_APP_OVERRIDE:-} ]]; then
+        IFS="$HB_SEP" read -r idle S_APP S_TITLE apps S_LOCKED <<< \
+            "$(hb_powershell -File "$(hb_native_path "$HB_ROOT/platform/windows/sensor.ps1")" -Once -Titles "$APP_TRACK_TITLES" 2>/dev/null | tr -d '\r')"
+        [[ -n ${HB_IDLE_OVERRIDE:-} ]] && idle=$HB_IDLE_OVERRIDE
+    else
+        hb_sample_window
+        apps=$(printf '%s' "$S_APPS" | tr '\n' $'\x1e')
+    fi
+    hb_apps_sample "$(hb_now)" "$(hb_vision_effective_idle "${idle:--1}")" "$S_APP" "$S_TITLE" "$apps" "${S_LOCKED:-0}"
+}
+
 hb_daemon() {
-    local pidf="$HB_RUN_DIR/daemon.pid" old
+    local pidf="$HB_RUN_DIR/daemon.pid" old line idle app title apps locked now eff last_tick
     mkdir -p "$HB_RUN_DIR"
     if [[ -f $pidf ]]; then
         old=$(cat "$pidf" 2>/dev/null)
@@ -140,14 +160,31 @@ hb_daemon() {
         fi
     fi
     echo $$ > "$pidf"
-    trap 'rm -f "$pidf"; hb_log "Daemon berhenti"; exit 0' INT TERM
+    HB_DAEMON_PID=$$
+    trap 'hb_apps_close "$(hb_now)"; hb_apps_state_save "$(hb_now)"; rm -f "$pidf"; hb_log "Daemon berhenti"; exit 0' INT TERM
     HB_SOURCE=daemon
     hb_state_set daemon_started "$(hb_now)"
     hb_state_del daemon_heartbeat
-    hb_log "HydraBreak daemon v$HB_VERSION berjalan (tick ${HB_TICK_SEC}s, idle: $(hb_idle_method))"
+    hb_log "HydraBreak daemon v$HB_VERSION · $(hb_os_label)"
+    hb_log "Idle: $(hb_idle_method) · aplikasi: $([[ $APP_TRACKING == 1 ]] && hb_app_method || echo nonaktif) · notifikasi: $(hb_notify_backend)"
+    hb_daemon_tick
+    last_tick=$(hb_now)
+    # Sensor mengirim satu baris tiap APP_SAMPLE_SEC detik; pengingat dicek tiap HB_TICK_SEC detik.
     while :; do
-        hb_daemon_tick
-        sleep "$HB_TICK_SEC" &
-        wait $!
+        while IFS= read -r line; do
+            line=${line%$'\r'}
+            IFS="$HB_SEP" read -r idle app title apps locked <<< "$line"
+            hb_is_int "$idle" || idle=-1
+            now=$(hb_now)
+            HB_IDLE_SAMPLE=$idle
+            eff=$(hb_vision_effective_idle "$idle")
+            hb_apps_sample "$now" "$eff" "$app" "$title" "$apps" "${locked:-0}"
+            if (( now - last_tick >= HB_TICK_SEC )); then
+                hb_daemon_tick
+                last_tick=$now
+            fi
+        done < <(hb_sensor_stream "${APP_SAMPLE_SEC:-5}")
+        hb_log "Aliran sensor berhenti — dimulai ulang dalam 5 dtk"
+        sleep 5
     done
 }

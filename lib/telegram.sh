@@ -35,6 +35,8 @@ hb_tg_send() {
 hb_tg_send_doc() {
     local file=$1 caption=${2:-} chat=${3:-$(hb_tg_primary)} resp
     [[ -f $file ]] || return 1
+    # curl.exe di Git Bash butuh path Windows untuk lampiran
+    [[ $HB_OS == windows ]] && file=$(hb_native_path "$file")
     resp=$(hb_tg_api sendDocument -F "chat_id=$chat" -F "document=@$file" -F "caption=$caption")
     hb_tg_ok "$resp" || { hb_warn "Telegram sendDocument gagal: $(printf '%s' "$resp" | jq -r '.description // .' 2>/dev/null)"; return 1; }
 }
@@ -58,7 +60,7 @@ hb_tg_send_reminder() {
         {text: $sn,         callback_data: ("snooze:" + $t)},
         {text: "Lewati",    callback_data: ("skip:" + $t)}
     ]]}')
-    [[ $type == longwork ]] && markup=""
+    [[ $type == longwork || $type == vision* ]] && markup=""
     hb_tg_send "$title
 $body" "$(hb_tg_primary)" "$markup"
 }
@@ -86,6 +88,8 @@ hb_tg_set_commands() {
         {"command":"week","description":"Laporan 7 hari terakhir"},
         {"command":"month","description":"Laporan bulan ini"},
         {"command":"stats","description":"Status & statistik singkat"},
+        {"command":"apps","description":"Log aplikasi: /apps | /apps week"},
+        {"command":"cam","description":"Status kamera (postur, jarak, kedipan)"},
         {"command":"water","description":"Catat minum, mis. /water 250"},
         {"command":"done","description":"Catat jeda: eye move stretch posture break"},
         {"command":"work","description":"Sesi kerja: /work start | stop"},
@@ -104,6 +108,8 @@ hb_tg_help_text() {
 /week             laporan 7 hari terakhir
 /month            laporan bulan ini
 /stats            status sesi & pengingat berikutnya
+/apps [week]      log aplikasi (durasi, buka/tutup)
+/cam              status kamera
 /water [ml]       catat minum (default dari config)
 /done <jenis>     eye | move | stretch | posture | break
 /skip <jenis>     lewati pengingat
@@ -136,6 +142,9 @@ hb_tg_handle_command() {
         /week|/minggu) hb_report weekly ;;
         /month|/bulan) hb_report monthly ;;
         /stats|/status) hb_status_text ;;
+        /apps|/aplikasi)
+            case $a1 in week|minggu) hb_apps_report weekly ;; month|bulan) hb_apps_report monthly ;; *) hb_apps_report daily ;; esac ;;
+        /cam|/kamera) hb_vision_status_text ;;
         /water|/minum|/air)
             local ml=${a1:-$WATER_DEFAULT_ML}
             if hb_is_int "$ml" && (( ml > 0 && ml <= 5000 )); then
@@ -202,6 +211,7 @@ hb_bot_loop() {
         return 0
     fi
     HB_SOURCE=telegram
+    mkdir -p "$HB_RUN_DIR"; echo $$ > "$HB_RUN_DIR/telegram.pid"
     hb_log "HydraBreak bot berjalan (chat diizinkan: $TELEGRAM_CHAT_ID)"
     hb_tg_set_commands
     local offset resp line kind uid chat from text cbid msgid reply fail=0

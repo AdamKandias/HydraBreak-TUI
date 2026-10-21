@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# HydraBreak — Personal Wellness Reminder & Habit Tracker untuk Linux
+# HydraBreak — Personal Wellness Reminder & Habit Tracker (Linux · macOS · Windows)
 # Drink. Move. Rest. Repeat.
 
 set -o pipefail
@@ -18,7 +18,7 @@ HB_BIN_DIR=$(hb_resolve "${BASH_SOURCE[0]}")
 HB_ROOT=$(cd "$HB_BIN_DIR/.." && pwd)
 HB_BIN="$HB_BIN_DIR/hydrabreak"
 
-for _m in core activity reports exporter xlsx notify telegram daemon tui; do
+for _m in core platform activity reports exporter xlsx notify apps vision telegram daemon tui; do
     # shellcheck disable=SC1090
     . "$HB_ROOT/lib/$_m.sh"
 done
@@ -49,6 +49,17 @@ ${C_BOLD}LAPORAN & EKSPOR${C_RESET}
   hydrabreak report range <awal> <akhir>
   hydrabreak export <daily|weekly|monthly|range> [xlsx|json|md|all] [tgl] [tgl-akhir]
 
+${C_BOLD}LOG APLIKASI${C_RESET}
+  hydrabreak apps [daily|weekly|monthly|range a b]   durasi tiap aplikasi, berapa kali dibuka/ditutup
+  hydrabreak apps log [YYYY-MM-DD]          linimasa aplikasi hari itu
+
+${C_BOLD}KAMERA (opsional)${C_RESET}
+  hydrabreak vision setup [--lite]          pasang modul kamera (Python + MediaPipe/OpenCV)
+  hydrabreak vision calibrate [--preview]   rekam postur tegak sebagai acuan
+  hydrabreak vision preview                 jendela pratinjau deteksi (cek posisi kamera)
+  hydrabreak vision enable | disable        nyalakan/matikan pemantauan latar belakang
+  hydrabreak vision status | pause [menit] | resume | run | selftest
+
 ${C_BOLD}TELEGRAM${C_RESET}
   hydrabreak telegram setup                 panduan interaktif token & chat id
   hydrabreak telegram chatid                tampilkan chat id dari pesan terbaru
@@ -58,9 +69,10 @@ ${C_BOLD}TELEGRAM${C_RESET}
 
 ${C_BOLD}LAYANAN & SISTEM${C_RESET}
   hydrabreak daemon [--once]                jalankan daemon pengingat
-  hydrabreak install-service                pasang & aktifkan systemd --user
+  hydrabreak install-service                pasang layanan latar belakang (systemd / launchd / Startup Windows)
   hydrabreak uninstall-service
   hydrabreak service-status
+  hydrabreak logs [daemon|telegram|vision]  lihat log layanan
   hydrabreak doctor                         cek dependensi & lingkungan
   hydrabreak config show|edit|path|set KEY VALUE|get KEY
   hydrabreak demo seed [hari] | demo clear  data contoh untuk presentasi
@@ -150,43 +162,84 @@ cmd_telegram() {
     esac
 }
 
-hb_systemd_dir() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; }
+hb_service_names() {
+    echo daemon
+    hb_tg_configured && echo telegram
+    [[ $VISION_ENABLED == 1 ]] && hb_vision_python >/dev/null && echo vision
+}
 
 cmd_install_service() {
-    hb_has systemctl || hb_die "systemctl tidak ditemukan (butuh systemd)."
-    local dir u; dir=$(hb_systemd_dir); mkdir -p "$dir"
-    for u in hydrabreak-daemon hydrabreak-telegram; do
-        sed -e "s|@HB_BIN@|$HB_BIN|g" -e "s|@HB_ROOT@|$HB_ROOT|g" "$HB_ROOT/systemd/$u.service" > "$dir/$u.service"
+    local n backend; backend=$(hb_service_backend)
+    hb_info "Backend layanan: $backend ($(hb_os_label))"
+    for n in $(hb_service_names); do
+        hb_service_install "$n" && hb_ok "Layanan $n aktif"
     done
-    # Pastikan notifikasi & deteksi idle bisa mengakses sesi desktop
-    systemctl --user import-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR 2>/dev/null || true
-    systemctl --user daemon-reload
-    systemctl --user enable --now hydrabreak-daemon.service && hb_ok "hydrabreak-daemon aktif"
-    if hb_tg_configured; then
-        systemctl --user enable --now hydrabreak-telegram.service && hb_ok "hydrabreak-telegram aktif"
-        systemctl --user restart hydrabreak-telegram.service
-    else
-        hb_warn "Telegram belum dikonfigurasi — bot tidak diaktifkan. Setelah 'hydrabreak telegram setup', jalankan install-service lagi."
-    fi
-    systemctl --user restart hydrabreak-daemon.service
-    hb_info "Log: journalctl --user -u hydrabreak-daemon -f"
+    hb_tg_configured || hb_info "Bot Telegram belum diaktifkan (jalankan 'hydrabreak telegram setup' lalu install-service lagi)."
+    case $backend in
+        systemd) hb_info "Log: hydrabreak logs  (journalctl --user -u hydrabreak-daemon -f)" ;;
+        launchd) hb_info "Berjalan otomatis saat login (LaunchAgents). Log: hydrabreak logs" ;;
+        startup) hb_info "Berjalan otomatis saat login (folder Startup Windows). Log: hydrabreak logs" ;;
+    esac
 }
 
 cmd_uninstall_service() {
-    hb_has systemctl || hb_die "systemctl tidak ditemukan."
-    local dir u; dir=$(hb_systemd_dir)
-    for u in hydrabreak-daemon hydrabreak-telegram; do
-        systemctl --user disable --now "$u.service" 2>/dev/null || true
-        rm -f "$dir/$u.service"
-    done
-    systemctl --user daemon-reload
+    local n
+    for n in daemon telegram vision; do hb_service_uninstall "$n"; done
     hb_ok "Layanan HydraBreak dihapus (data tetap tersimpan)"
 }
 
+cmd_service_status() {
+    local n pid state
+    echo "Backend: $(hb_service_backend) · $(hb_os_label)"
+    for n in daemon telegram vision; do
+        pid=$(hb_service_pid "$n")
+        if [[ -n $pid ]]; then state="${C_GREEN}berjalan${C_RESET} (PID $pid)"; else state="${C_DIM}berhenti${C_RESET}"; fi
+        hb_service_installed "$n" && state+=" · otomatis saat login" || state+=" · ${C_DIM}tidak terpasang${C_RESET}"
+        printf '  %-9s %s\n' "$n" "$state"
+    done
+}
+
+cmd_apps() {
+    case ${1:-daily} in
+        log|timeline|linimasa) hb_apps_timeline "${2:-}" ;;
+        *) hb_apps_report "${1:-daily}" "${2:-}" "${3:-}" ;;
+    esac
+}
+
+cmd_vision() {
+    case ${1:-status} in
+        setup) hb_vision_setup "${2:-}" ;;
+        calibrate|kalibrasi) shift; hb_vision_exec calibrate "$@" ;;
+        preview) shift; hb_vision_exec preview "$@" ;;
+        run) shift; hb_vision_run "$@" ;;
+        selftest) hb_vision_exec selftest ;;
+        enable)
+            hb_vision_python >/dev/null || hb_die "Pasang dulu: hydrabreak vision setup"
+            [[ -f $HB_VISION_CALIB ]] || hb_warn "Belum kalibrasi — postur hanya dinilai dari jarak & kemiringan. Disarankan: hydrabreak vision calibrate --preview"
+            hb_config_set VISION_ENABLED 1
+            if [[ $(hb_service_backend) != manual ]]; then hb_service_install vision && hb_ok "Pemantauan kamera aktif (latar belakang)"
+            else hb_ok "VISION_ENABLED=1. Jalankan: hydrabreak vision run"; fi ;;
+        disable)
+            hb_config_set VISION_ENABLED 0
+            hb_service_uninstall vision
+            hb_state_set vision_status nonaktif
+            hb_ok "Pemantauan kamera dimatikan" ;;
+        pause) hb_vision_pause "${2:-30}"; hb_ok "Kamera dijeda ${2:-30} menit (kamera dilepas)" ;;
+        resume) hb_vision_pause off; hb_ok "Kamera dilanjutkan" ;;
+        status) hb_vision_status_text ;;
+        *) hb_die "Gunakan: vision setup|calibrate|preview|enable|disable|status|pause|resume|run|selftest" ;;
+    esac
+}
+
 cmd_doctor() {
-    local ok=0 c v
-    echo "${C_BOLD}HydraBreak doctor${C_RESET}"
-    for c in bash sqlite3 curl jq zip notify-send less; do
+    local ok=0 c v hint
+    echo "${C_BOLD}HydraBreak doctor${C_RESET} — $(hb_os_label)"
+    case $HB_OS in
+        macos) hint="brew install" ;;
+        windows) hint="winget install (SQLite.SQLite / jqlang.jq) —" ;;
+        *) hint="sudo apt install" ;;
+    esac
+    for c in bash sqlite3 curl jq zip less; do
         if hb_has "$c"; then
             v=""
             case $c in
@@ -197,21 +250,26 @@ cmd_doctor() {
             hb_ok "$c ${C_DIM}$v${C_RESET}"
         else
             case $c in
-                notify-send) hb_warn "notify-send tidak ada → sudo apt install libnotify-bin" ;;
-                less) hb_warn "less tidak ada (opsional)" ;;
-                *) hb_warn "$c tidak ada → sudo apt install $c"; ok=1 ;;
+                less) hb_info "less tidak ada (opsional)" ;;
+                zip) hb_has python3 && hb_info "zip tidak ada — Python dipakai untuk membuat .xlsx" || { hb_warn "zip tidak ada → $hint zip"; ok=1; } ;;
+                sqlite3) hb_has python3 && hb_info "sqlite3 CLI tidak ada — memakai backend Python" || { hb_warn "sqlite3 tidak ada → $hint sqlite3"; ok=1; } ;;
+                *) hb_warn "$c tidak ada → $hint $c"; ok=1 ;;
             esac
         fi
     done
-    if hb_has sqlite3; then
-        v=$(sqlite3 :memory: "SELECT sqlite_version();")
-        [[ $(printf '%s\n3.33.0\n' "$v" | sort -t. -k1,1n -k2,2n -k3,3n | head -1) == 3.33.0 ]] \
-            && hb_ok "SQLite ≥ 3.33 (mode JSON tersedia)" || hb_warn "SQLite $v < 3.33: ekspor JSON tidak tersedia"
-    fi
-    hb_has notify-send && { hb_notify_supports_actions && hb_ok "Notifikasi dengan tombol aksi didukung" || hb_info "notify-send tanpa --action (tombol Selesai/Tunda tidak tersedia)"; }
+    hb_info "Notifikasi : $(hb_notify_backend)"
     hb_info "Deteksi idle: $(hb_idle_method) → $(hb_idle_seconds) detik"
-    hb_info "Database: $HB_DB ($(hb_sql "SELECT COUNT(*) FROM events;") event)"
-    hb_info "Config  : $HB_CONFIG_FILE"
+    if [[ $APP_TRACKING == 1 ]]; then
+        local cur; cur=$(hb_current_app | hb_app_norm)
+        hb_info "Log aplikasi: $(hb_app_method)${cur:+ → sekarang: $cur}"
+    else
+        hb_info "Log aplikasi: nonaktif (APP_TRACKING=0)"
+    fi
+    if hb_vision_python >/dev/null; then hb_ok "Modul kamera terpasang (VISION_ENABLED=$VISION_ENABLED)"
+    else hb_info "Modul kamera belum dipasang (opsional: hydrabreak vision setup)"; fi
+    hb_info "Layanan    : $(hb_service_backend)"
+    hb_info "Database   : $HB_DB ($(hb_sql "SELECT COUNT(*) FROM events;") event)"
+    hb_info "Config     : $HB_CONFIG_FILE"
     if hb_daemon_running; then hb_ok "Daemon berjalan"; else hb_warn "Daemon tidak berjalan (hydrabreak install-service)"; fi
     if hb_tg_configured; then
         local me; me=$(HB_TG_POLL_TIMEOUT=0 hb_tg_api getMe 2>/dev/null)
@@ -317,12 +375,14 @@ main() {
         telegram|tg) cmd_telegram "$@" ;;
         bot) hb_bot_loop ;;
         daemon)
-            if [[ ${1:-} == --once ]]; then HB_SOURCE=daemon hb_daemon_tick; hb_ok "Satu tick daemon dijalankan"
+            if [[ ${1:-} == --once ]]; then HB_SOURCE=daemon; hb_sample_once; hb_daemon_tick; hb_ok "Satu tick daemon dijalankan"
             else hb_daemon; fi ;;
         install-service) cmd_install_service ;;
         uninstall-service) cmd_uninstall_service ;;
-        service-status)
-            systemctl --user --no-pager status hydrabreak-daemon.service hydrabreak-telegram.service 2>/dev/null || true ;;
+        service-status) cmd_service_status ;;
+        logs|log-service) hb_service_logs "${1:-daemon}" ;;
+        apps|aplikasi) cmd_apps "$@" ;;
+        vision|kamera|camera) cmd_vision "$@" ;;
         doctor) cmd_doctor ;;
         config) cmd_config "$@" ;;
         init) hb_ok "Konfigurasi: $HB_CONFIG_FILE"; hb_ok "Database  : $HB_DB" ;;

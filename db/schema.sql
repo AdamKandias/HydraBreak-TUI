@@ -85,4 +85,56 @@ SELECT
 FROM work_sessions
 GROUP BY date(started_at);
 
-PRAGMA user_version = 1;
+-- ── v2: log aplikasi ─────────────────────────────────────────────
+-- Rentang waktu sebuah aplikasi berada di depan (foreground) tanpa jeda idle.
+CREATE TABLE IF NOT EXISTS app_usage (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    app          TEXT    NOT NULL,
+    title        TEXT,
+    started_at   TEXT    NOT NULL,
+    ended_at     TEXT    NOT NULL,
+    duration_sec INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_app_usage_started ON app_usage(started_at);
+CREATE INDEX IF NOT EXISTS idx_app_usage_app     ON app_usage(app, started_at);
+
+-- Aplikasi dibuka / ditutup (perubahan daftar jendela aplikasi yang terbuka)
+CREATE TABLE IF NOT EXISTS app_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    app        TEXT NOT NULL,
+    event      TEXT NOT NULL,              -- open | close
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_app_events_created ON app_events(created_at);
+
+CREATE VIEW IF NOT EXISTS v_app_daily AS
+SELECT date(started_at) AS day, app,
+       SUM(duration_sec) AS focus_sec,
+       COUNT(*)          AS focus_count
+FROM app_usage
+GROUP BY date(started_at), app;
+
+-- ── v2: kamera (computer vision) ─────────────────────────────────
+-- Ringkasan per menit dari modul kamera. Tidak ada gambar yang disimpan.
+CREATE TABLE IF NOT EXISTS vision_minutes (
+    minute               TEXT PRIMARY KEY,  -- 'YYYY-MM-DD HH:MM'
+    samples              INTEGER NOT NULL DEFAULT 0,
+    present_samples      INTEGER NOT NULL DEFAULT 0,
+    blinks               INTEGER NOT NULL DEFAULT 0,
+    distance_cm          REAL,
+    posture_samples      INTEGER NOT NULL DEFAULT 0,
+    bad_posture_samples  INTEGER NOT NULL DEFAULT 0,
+    away_gaze_samples    INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE VIEW IF NOT EXISTS v_vision_daily AS
+SELECT substr(minute, 1, 10) AS day,
+       SUM(present_samples) * 1.0 / NULLIF(SUM(samples), 0)            AS present_ratio,
+       SUM(CASE WHEN present_samples > 0 THEN 1 ELSE 0 END)            AS present_min,
+       SUM(blinks)                                                     AS blinks,
+       ROUND(AVG(distance_cm), 1)                                      AS distance_cm,
+       SUM(bad_posture_samples) * 1.0 / NULLIF(SUM(posture_samples), 0) AS bad_posture_ratio
+FROM vision_minutes
+GROUP BY substr(minute, 1, 10);
+
+PRAGMA user_version = 2;

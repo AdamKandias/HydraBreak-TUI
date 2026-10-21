@@ -65,7 +65,13 @@ hb_export_json() {
     { hb_sql_mode json "$(hb_summary_sql "$s" "$e")"; } > "$tmp/summary" || { rm -rf "$tmp"; return 1; }
     hb_sql_mode json "$(hb_events_sql "$s" "$e")" > "$tmp/events"
     hb_sql_mode json "$(hb_sessions_sql "$s" "$e")" > "$tmp/sessions"
-    local x; for x in summary events sessions; do [[ -s $tmp/$x ]] || echo '[]' > "$tmp/$x"; done
+    hb_sql_mode json "$(hb_apps_summary_sql "$s" "$e");" > "$tmp/apps"
+    hb_sql_mode json "SELECT app, title, started_at, ended_at, duration_sec FROM app_usage
+                      WHERE date(started_at) BETWEEN '$s' AND '$e' ORDER BY started_at;" > "$tmp/app_usage"
+    hb_sql_mode json "SELECT app, event, created_at FROM app_events
+                      WHERE date(created_at) BETWEEN '$s' AND '$e' ORDER BY created_at, id;" > "$tmp/app_events"
+    hb_sql_mode json "SELECT * FROM v_vision_daily WHERE day BETWEEN '$s' AND '$e' ORDER BY day;" > "$tmp/vision"
+    local x; for x in summary events sessions apps app_usage app_events vision; do [[ -s $tmp/$x ]] || echo '[]' > "$tmp/$x"; done
     hb_summary_totals "$s" "$e"
     jq -n \
         --arg app "HydraBreak" --arg version "$HB_VERSION" --arg period "$kind" \
@@ -73,6 +79,8 @@ hb_export_json() {
         --argjson work "$T_work_sec" --argjson active "$T_active_sec" --argjson water "$T_water_ml" \
         --argjson goal "${WATER_DAILY_GOAL_ML:-0}" --arg consistency "$(hb_consistency "")" \
         --slurpfile summary "$tmp/summary" --slurpfile events "$tmp/events" --slurpfile sessions "$tmp/sessions" \
+        --slurpfile apps "$tmp/apps" --slurpfile usage "$tmp/app_usage" --slurpfile appev "$tmp/app_events" \
+        --slurpfile vision "$tmp/vision" \
         '{
             app: $app, version: $version, period: $period,
             range: { start: $start, end: $end }, generated_at: $generated,
@@ -82,6 +90,8 @@ hb_export_json() {
                 consistency_pct: (if $consistency == "–" then null else ($consistency | tonumber) end)
             },
             daily_summary: $summary[0], work_sessions: $sessions[0], events: $events[0],
+            apps: { summary: $apps[0], usage: $usage[0], open_close: $appev[0] },
+            vision_daily: $vision[0],
             disclaimer: "Indikator pencatatan & kebiasaan, bukan penilaian medis."
         }'
     local rc=$?
@@ -132,6 +142,25 @@ hb_export_md() {
                 "${vals[11]}" "${vals[12]}" "${vals[13]}" "${vals[14]}" \
                 "${vals[17]}" "$(( vals[20] + vals[21] ))"
         done < <(hb_sql "$(hb_summary_sql "$s" "$e")")
+        echo
+    fi
+    local app sec cnt op cl f l total
+    total=$(hb_apps_total_sec "$s" "$e")
+    if (( total > 0 )); then
+        echo "## Aplikasi"
+        echo
+        echo "| Aplikasi | Waktu di depan | Porsi | Kali fokus | Dibuka | Ditutup |"
+        echo "|---|---|---:|---:|---:|---:|"
+        while IFS="$HB_SEP" read -r app sec cnt op cl f l; do
+            [[ -n $app ]] || continue
+            printf '| %s | %s | %d%% | %d | %d | %d |\n' "$(hb_md_escape "$app")" "$(hb_fmt_dur "$sec")" "$(hb_pct "$sec" "$total")" "$cnt" "$op" "$cl"
+        done < <(hb_sql "$(hb_apps_summary_sql "$s" "$e" 25);")
+        echo
+    fi
+    local vis; vis=$(hb_vision_report_section "$s" "$e")
+    if [[ -n $vis ]]; then
+        echo "## Kamera"
+        printf '%s\n' "$vis" | sed '1,2d; s/^  /- /'
         echo
     fi
     echo "## Log aktivitas"

@@ -117,6 +117,12 @@ tui_refresh_data() {
     D_BASE=$(hb_reminder_base)
     D_DND=$(hb_dnd_until)
     D_DAEMON=0; hb_daemon_running && D_DAEMON=1
+    D_APP_CUR=""; D_APPS=""
+    if [[ $APP_TRACKING == 1 ]]; then
+        D_APP_CUR=$(hb_state_get app_tracker); D_APP_CUR=${D_APP_CUR%%|*}
+        D_APPS=$(hb_apps_top_line "$(hb_today)" 3)
+    fi
+    [[ $VISION_ENABLED == 1 ]] && hb_vision_load
     TUI_DATA_AT=$D_NOW
 }
 
@@ -185,7 +191,7 @@ tui_draw_dashboard() {
         printf '\033[H\033[2J\n  %sTerminal terlalu kecil%s\n  Butuh minimal 40 × 15. Saat ini %s × %s.\n' "$C_BOLD$C_RED" "$C_RESET" "$TUI_COLS" "$TUI_ROWS"
         return
     fi
-    if (( TUI_COLS < 72 || TUI_ROWS < 24 )); then
+    if (( TUI_COLS < 72 || TUI_ROWS < 26 )); then
         tui_draw_dashboard_compact "$now"
         return
     fi
@@ -240,6 +246,12 @@ tui_draw_dashboard() {
     buf+="$(tui_row 'Postur' "$(hb_ratio "$T_posture_done" "$T_posture_reminders")" "$(tui_reminder_cell posture "$now")")$nl"
     buf+="$(tui_row 'Fokus' "$T_focus_done sesi · $(hb_fmt_dur "$T_focus_sec")" "")$nl"
     [[ -n $T_energy_avg ]] && buf+="$(tui_row 'Energi' "$T_energy_avg / 5" "")$nl"
+    if [[ $APP_TRACKING == 1 ]]; then
+        local acur="${D_APP_CUR:-—}"
+        (( D_DAEMON )) || acur="(daemon mati)"
+        buf+="$(tui_row 'Aplikasi' "▶ ${acur:0:20}" "${C_DIM}${D_APPS:0:40}${C_RESET}")$nl"
+    fi
+    [[ $VISION_ENABLED == 1 ]] && buf+="$(tui_row 'Kamera' "$(tui_vision_cell)" "$(tui_vision_posture_cell)")$nl"
     buf+="  ${C_MAGENTA}╰────────────────────────────────────────────────────────────╯${C_RESET}$nl"
 
     # Status
@@ -255,7 +267,7 @@ tui_draw_dashboard() {
     # Menu
     buf+="  ${C_BOLD}${C_CYAN}AKSI CEPAT${C_RESET}  ${C_BLUE}[w] Minum${C_RESET}  ${C_MAGENTA}[e] Mata${C_RESET}  ${C_GREEN}[m] Gerak${C_RESET}  ${C_YELLOW}[s] Regang${C_RESET}  ${C_CYAN}[p] Postur${C_RESET}  [b] Napas$nl"
     buf+="  ${C_BOLD}${C_MAGENTA}SESI${C_RESET}       [k] Kerja  ${C_MAGENTA}[f] Fokus${C_RESET}  [n] Energi  ${C_YELLOW}[d] DND${C_RESET}  [z] Tunda$nl"
-    buf+="  ${C_BOLD}${C_DIM}LAINNYA${C_RESET}     [r] Laporan [x] Ekspor [t] Telegram ${C_CYAN}[c] Atur${C_RESET} [?] Bantuan [q] Keluar$nl"
+    buf+="  ${C_BOLD}${C_DIM}LAINNYA${C_RESET}     [a] Aplikasi [v] Kamera [r] Laporan [x] Ekspor [t] Telegram ${C_CYAN}[c] Atur${C_RESET} [?] [q]$nl"
     if [[ -n $TUI_FLASH ]] && (( now <= TUI_FLASH_UNTIL )); then
         buf+="$nl  ${C_BOLD}${C_GREEN}$TUI_FLASH${C_RESET}$nl"
     fi
@@ -629,6 +641,19 @@ TUI_SETTINGS=(
     "MONTHLY_REPORT_TIME|time|  Jam laporan bulanan"
     "REPORT_ATTACH_EXPORT|bool|Lampirkan file ekspor"
     "EXPORT_FORMATS|formats|Format ekspor default"
+    "APP_TRACKING|bool|Log aplikasi"
+    "APP_TRACK_TITLES|bool|  Catat judul jendela"
+    "APP_TRACK_EXCLUDE|text|  Aplikasi dikecualikan (koma)"
+    "VISION_ENABLED|bool|Pemantauan kamera"
+    "VISION_FPS|int|  Frame/detik dianalisis"
+    "VISION_BLINK|bool|  Deteksi kedipan"
+    "VISION_POSTURE|bool|  Deteksi postur"
+    "VISION_AUTO_EYE_BREAK|bool|  Jeda mata otomatis"
+    "VISION_MIN_DISTANCE_CM|int|  Jarak minimal (cm)"
+    "VISION_POSTURE_SEC|int|  Postur buruk → peringatan (dtk)"
+    "VISION_MIN_BLINK_PER_MIN|int|  Kedipan minimal / menit"
+    "VISION_ALERT_COOLDOWN_MIN|int|  Jeda antar-peringatan (mnt)"
+    "VISION_PAUSE_APPS|text|  Jeda saat app ini terbuka"
     "EXPORT_DIR|text|Folder ekspor (kosong=default)"
 )
 
@@ -706,6 +731,79 @@ tui_start_daemon() {
     tui_flash "▶ Daemon berjalan di latar belakang (log: $HB_DATA_DIR/daemon.log)."
 }
 
+tui_vision_cell() {
+    local age=$(( $(hb_now) - ${V_heartbeat:-0} ))
+    if (( V_heartbeat == 0 || age > 15 )); then printf '%s' "${C_RED}tidak berjalan${C_RESET}"; return; fi
+    case $V_status in
+        aktif)
+            if [[ $V_present == 1 ]]; then printf '%s' "${C_GREEN}●${C_RESET} ${V_distance:-?} cm · ${V_blink:-?} kedip/m"
+            else printf '%s' "${C_DIM}○ tidak di depan layar${C_RESET}"; fi ;;
+        *) printf '%s' "${C_YELLOW}${V_status:-?}${C_RESET}" ;;
+    esac
+}
+tui_vision_posture_cell() {
+    [[ $V_status == aktif && $V_present == 1 ]] || return 0
+    case $V_posture in
+        baik) printf '%s' "${C_GREEN}postur baik${C_RESET}" ;;
+        kurang) printf '%s' "${C_YELLOW}postur: ${V_posture_detail:-kurang}${C_RESET}" ;;
+        *) printf '%s' "${C_DIM}postur ?${C_RESET}" ;;
+    esac
+}
+
+tui_apps() {
+    tui_title "💻  Log aplikasi" "Aplikasi di depan layar saat kamu aktif · $(hb_app_method)"
+    if [[ $APP_TRACKING != 1 ]]; then
+        printf '\n  Pelacakan aplikasi dimatikan. Aktifkan di Pengaturan (APP_TRACKING).\n'; tui_pause; return
+    fi
+    printf '  [1] Hari ini\n  [2] 7 hari terakhir\n  [3] Bulan ini\n  [4] Linimasa hari ini\n  [5] Linimasa tanggal lain\n  [q] Kembali\n'
+    tui_key 120 || return
+    case $KEY in
+        1) tui_pager "$(hb_apps_report daily)" ;;
+        2) tui_pager "$(hb_apps_report weekly)" ;;
+        3) tui_pager "$(hb_apps_report monthly)" ;;
+        4) tui_pager "$(hb_apps_timeline)" ;;
+        5) tui_input "Tanggal (YYYY-MM-DD)" "$(hb_date_add "$(hb_today)" '-1 day')"; tui_pager "$(hb_apps_timeline "$INPUT" 2>&1)" ;;
+    esac
+}
+
+# Jalankan perintah interaktif di layar normal (keluar sementara dari TUI)
+tui_run_outside() {
+    tui_leave
+    clear
+    "$@"
+    printf '\nTekan Enter untuk kembali ke HydraBreak…'; IFS= read -r _
+    tui_enter
+}
+
+tui_vision() {
+    while :; do
+        hb_config_load
+        tui_title "📷  Kamera — postur, mata, kehadiran" "Diproses lokal; gambar tidak pernah disimpan atau dikirim"
+        hb_vision_status_text | sed '1d'
+        echo
+        if ! hb_vision_python >/dev/null; then
+            printf '  [1] Pasang modul kamera (Python + MediaPipe, ±100 MB)\n  [q] Kembali\n'
+            tui_key 300 || return
+            case $KEY in 1) tui_run_outside "$HB_BIN" vision setup ;; *) return ;; esac
+            continue
+        fi
+        printf '  [1] %s pemantauan\n' "$([[ $VISION_ENABLED == 1 ]] && echo Matikan || echo Aktifkan)"
+        printf '  [2] Kalibrasi postur (duduk tegak 6 detik)\n  [3] Pratinjau kamera (jendela, untuk cek posisi)\n'
+        printf '  [4] Jeda 30 menit   [5] Lanjutkan\n  [6] Pasang ulang modul\n  [q] Kembali\n'
+        tui_key 300 || return
+        case $KEY in
+            1) if [[ $VISION_ENABLED == 1 ]]; then tui_run_outside "$HB_BIN" vision disable
+               else tui_run_outside "$HB_BIN" vision enable; fi ;;
+            2) tui_run_outside "$HB_BIN" vision calibrate --preview ;;
+            3) tui_run_outside "$HB_BIN" vision preview ;;
+            4) hb_vision_pause 30; tui_flash "📷 Kamera dijeda 30 menit." ;;
+            5) hb_vision_pause off; tui_flash "📷 Kamera dilanjutkan." ;;
+            6) tui_run_outside "$HB_BIN" vision setup ;;
+            *) return ;;
+        esac
+    done
+}
+
 tui_help() {
     tui_pager "$(cat <<EOF
 HydraBreak — Bantuan TUI
@@ -718,6 +816,7 @@ TOMBOL DASHBOARD
   n  Catat energi (1–5)      d  Jangan ganggu (DND)
   z  Tunda/lewati pengingat  D  Jalankan daemon pengingat
   r  Laporan                 x  Ekspor Excel/JSON/Markdown
+  a  Log aplikasi            v  Kamera (postur/mata)
   t  Telegram                c  Pengaturan
   i  Dasar ilmiah            q  Keluar
 
@@ -757,7 +856,9 @@ tui_main() {
         tui_draw_dashboard
         tui_key 1 || continue
         case $KEY in
-            w|W|a) tui_water ;;
+            w|W) tui_water ;;
+            a|A) tui_apps ;;
+            v|V) tui_vision ;;
             e|E) tui_eye_break ;;
             m|M|g) tui_move_break ;;
             s|S) tui_stretch ;;

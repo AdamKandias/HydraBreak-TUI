@@ -1,0 +1,3 @@
+# HydraBreak Vision — mode penuh (Python 3.9–3.12)
+# mediapipe ikut memasang opencv-contrib-python & numpy
+mediapipe==0.10.21

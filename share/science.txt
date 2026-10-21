@@ -71,6 +71,19 @@ adalah pilihan desain aplikasi yang bisa diubah, bukan angka medis universal.
    Persentase = penyelesaian pengingat yang tercatat, BUKAN skor kesehatan
    medis. Data hanya dihitung jika dicatat atau terdeteksi.
 
+9. KAMERA (opsional) — postur, jarak, kedipan, kehadiran
+   • Kedipan: saat menatap layar, laju kedipan turun jauh dari normal
+     (±15x/menit) sehingga mata mudah kering. Kedipan dideteksi dengan
+     Eye Aspect Ratio dari titik kelopak mata.
+   • Jarak: diameter iris manusia relatif konstan (±11.7 mm), sehingga jarak
+     wajah ke layar bisa diperkirakan dari ukuran iris di gambar.
+   • Postur: posisi hidung terhadap bahu, kemiringan bahu/kepala, dan jarak
+     dibandingkan dengan kalibrasi "duduk tegak" milikmu sendiri.
+   • Semua diproses lokal; gambar tidak pernah disimpan. Angka-angkanya
+     perkiraan — bukan pengukuran medis.
+   → Sumber: Patel dkk. 1991; Soukupova & Cech 2016; Ablavatski dkk. 2020;
+     Bazarevsky dkk. 2020.
+
 REFERENSI
   [1] 20-20-20 Rule: Are These Numbers Justified? Optom Vis Sci. 2023.
   [2] Digital Eye Strain — A Comprehensive Review. 2022.
@@ -81,3 +94,11 @@ REFERENSI
       disorders in healthy workers. Cochrane Database Syst Rev. 2025.
   [6] Institute of Medicine. Dietary Reference Intakes for Water. 2005.
   [7] OSHA. Computer Workstations eTool — Monitors; Work Process.
+  [8] Patel S, dkk. Effect of visual display unit use on blink rate and tear
+      stability. Optom Vis Sci. 1991.
+  [9] Soukupova T, Cech J. Real-Time Eye Blink Detection using Facial
+      Landmarks. CVWW 2016.
+ [10] Ablavatski A, dkk. Real-time Pupil Tracking from Monocular Video for
+      Digital Puppetry (MediaPipe Iris). arXiv 2020.
+ [11] Bazarevsky V, dkk. BlazePose: On-device Real-time Body Pose Tracking.
+      arXiv 2020.

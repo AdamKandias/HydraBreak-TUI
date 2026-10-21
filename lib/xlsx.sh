@@ -160,7 +160,7 @@ hb_xlsx_summary_sheet() {
         r=$((r + 2))
         echo "<row r=\"$r\">$(hb_xs "A$r" "Persentase = penyelesaian pengingat yang tercatat, bukan skor kesehatan medis." 9)</row>"
         r=$((r + 1))
-        echo "<row r=\"$r\">$(hb_xs "A$r" "Detail: sheet Per Hari, Aktivitas, dan Sesi Kerja." 9)</row>"
+        echo "<row r=\"$r\">$(hb_xs "A$r" "Detail: sheet Per Hari, Aktivitas, Sesi Kerja, serta Aplikasi & Kamera (bila ada datanya)." 9)</row>"
         echo '</sheetData>'
         echo '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
         echo '</worksheet>'
@@ -222,16 +222,20 @@ XML
 
 # Label Indonesia di SQL
 HB_SQL_DAYNAME="CASE strftime('%w', day) WHEN '0' THEN 'Minggu' WHEN '1' THEN 'Senin' WHEN '2' THEN 'Selasa' WHEN '3' THEN 'Rabu' WHEN '4' THEN 'Kamis' WHEN '5' THEN 'Jumat' ELSE 'Sabtu' END"
-HB_SQL_TYPELABEL="CASE event_type WHEN 'water' THEN 'Minum air' WHEN 'eye' THEN 'Jeda mata 20-20-20' WHEN 'move' THEN 'Berdiri & bergerak' WHEN 'stretch' THEN 'Peregangan' WHEN 'posture' THEN 'Cek postur' WHEN 'break' THEN 'Jeda mindful' WHEN 'focus' THEN 'Sesi fokus' WHEN 'idle_break' THEN 'Jeda alami (idle)' WHEN 'mood' THEN 'Catatan energi' WHEN 'longwork' THEN 'Kerja lama tanpa jeda' ELSE event_type END"
-HB_SQL_STATUSLABEL="CASE status WHEN 'completed' THEN 'Selesai' WHEN 'skipped' THEN 'Dilewati' WHEN 'snoozed' THEN 'Ditunda' WHEN 'interrupted' THEN 'Dihentikan' WHEN 'notified' THEN 'Pengingat' ELSE status END"
-HB_SQL_SOURCELABEL="CASE source WHEN 'cli' THEN 'CLI' WHEN 'tui' THEN 'TUI' WHEN 'telegram' THEN 'Telegram' WHEN 'notify' THEN 'Notifikasi' WHEN 'daemon' THEN 'Daemon' WHEN 'auto' THEN 'Otomatis' WHEN 'demo' THEN 'Demo' ELSE source END"
+HB_SQL_TYPELABEL="CASE event_type WHEN 'water' THEN 'Minum air' WHEN 'eye' THEN 'Jeda mata 20-20-20' WHEN 'move' THEN 'Berdiri & bergerak' WHEN 'stretch' THEN 'Peregangan' WHEN 'posture' THEN 'Cek postur' WHEN 'break' THEN 'Jeda mindful' WHEN 'focus' THEN 'Sesi fokus' WHEN 'idle_break' THEN 'Jeda alami (idle)' WHEN 'mood' THEN 'Catatan energi' WHEN 'longwork' THEN 'Kerja lama tanpa jeda' WHEN 'vision' THEN 'Peringatan kamera' ELSE event_type END"
+HB_SQL_STATUSLABEL="CASE status WHEN 'completed' THEN 'Selesai' WHEN 'skipped' THEN 'Dilewati' WHEN 'snoozed' THEN 'Ditunda' WHEN 'interrupted' THEN 'Dihentikan' WHEN 'notified' THEN 'Pengingat' WHEN 'detected' THEN 'Terdeteksi' ELSE status END"
+HB_SQL_SOURCELABEL="CASE source WHEN 'cli' THEN 'CLI' WHEN 'tui' THEN 'TUI' WHEN 'telegram' THEN 'Telegram' WHEN 'notify' THEN 'Notifikasi' WHEN 'daemon' THEN 'Daemon' WHEN 'auto' THEN 'Otomatis' WHEN 'demo' THEN 'Demo' WHEN 'camera' THEN 'Kamera' ELSE source END"
 
 hb_zip_dir() {
-    # hb_zip_dir DIR OUT.xlsx — [Content_Types].xml harus ada; urutan tidak wajib
+    # hb_zip_dir DIR OUT.xlsx — urutan: zip → PowerShell (.NET, khusus Windows) → Python
     local dir=$1 out=$2
     rm -f "$out"
     if hb_has zip; then
         (cd "$dir" && zip -q -X -r "$out" '[Content_Types].xml' _rels docProps xl)
+    elif hb_is_windowsish; then
+        # .NET ZipFile memakai '/' pada nama entri (wajib untuk .xlsx); Compress-Archive PS 5.1 tidak.
+        HB_ZSRC=$(hb_native_path "$dir") HB_ZOUT=$(hb_native_path "$out") WSLENV="HB_ZSRC/u:HB_ZOUT/u${WSLENV:+:$WSLENV}" \
+            hb_powershell -Command 'Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::CreateFromDirectory($env:HB_ZSRC, $env:HB_ZOUT)'
     elif hb_has python3; then
         python3 -I - "$dir" "$out" <<'PY'
 import os, sys, zipfile
@@ -243,30 +247,107 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(p, os.path.relpath(p, src))
 PY
     else
-        hb_warn "Butuh 'zip' atau python3 untuk membuat .xlsx (sudo apt install zip)"; return 1
+        hb_warn "Butuh 'zip' atau python3 untuk membuat .xlsx"; return 1
     fi
 }
 
 # hb_export_xlsx START END KIND JUDUL OUT
 hb_export_xlsx() {
-    local s=$1 e=$2 kind=$3 title=$4 out=$5 tmp
+    local s=$1 e=$2 kind=$3 title=$4 out=$5 tmp n i SF
+    local -a SHEETS
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/hydrabreak-xlsx.XXXXXX") || return 1
     mkdir -p "$tmp/_rels" "$tmp/docProps" "$tmp/xl/_rels" "$tmp/xl/worksheets"
+    hb_xlsx_styles > "$tmp/xl/styles.xml"
+    # _sheet NAMA → SF = file sheet berikutnya (tanpa subshell agar SHEETS tersimpan)
+    _sheet() { SHEETS+=("$1"); SF="$tmp/xl/worksheets/sheet${#SHEETS[@]}.xml"; }
 
-    cat > "$tmp/[Content_Types].xml" <<'XML'
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
-<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
-<Default Extension="xml" ContentType="application/xml"/>
-<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
-<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
-<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
-<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
-</Types>
-XML
+    # 1. Ringkasan
+    _sheet Ringkasan
+    hb_xlsx_summary_sheet "$SF" "$s" "$e" "${title//_/ }"
+
+    # 2. Per Hari (dengan baris TOTAL berformula)
+    _sheet "Per Hari"
+    hb_xlsx_table "$SF" "$(hb_summary_sql "$s" "$e" | sed 's/;[[:space:]]*$//')" \
+        "Tanggal|Hari|Sesi kerja|Waktu aktif|Air (ml)|Minum (kali)|Mata selesai|Pengingat mata|Mata %|Gerak selesai|Pengingat gerak|Gerak %|Peregangan|Pengingat peregangan|Postur|Pengingat postur|Fokus selesai|Waktu fokus|Jeda mindful|Jeda alami|Ditunda|Dilewati|Energi (1–5)" \
+        "20 9 11 11 10 9 9 10 8 9 10 8 11 12 8 10 9 11 9 9 9 9 9" \
+        "D s d d n n n n p n n p n n n n n d n n n n f" \
+        "day|$HB_SQL_DAYNAME|work_sec|active_sec|water_ml|water_count|eye_done|eye_reminders|CASE WHEN eye_reminders>0 THEN MIN(1.0,eye_done*1.0/eye_reminders) END|move_done|move_reminders|CASE WHEN move_reminders>0 THEN MIN(1.0,move_done*1.0/move_reminders) END|stretch_done|stretch_reminders|posture_done|posture_reminders|focus_done|focus_sec|break_done|idle_breaks|snoozed|skipped|NULLIF(energy_avg,'')" \
+        "label||sum|sum|sum|sum|sum|sum|ratio:G:H|sum|sum|ratio:J:K|sum|sum|sum|sum|sum|sum|sum|sum|sum|sum|avg"
+
+    # 3. Aktivitas (tanpa baris 'pengingat terkirim' agar mudah dibaca)
+    _sheet Aktivitas
+    hb_xlsx_table "$SF" \
+        "SELECT * FROM events WHERE date(created_at) BETWEEN '$s' AND '$e' AND status <> 'notified' ORDER BY created_at, id" \
+        "Waktu|Aktivitas|Status|Jumlah (ml)|Durasi|Energi (1–5)|Sumber|Catatan" \
+        "18 24 12 12 10 12 12 40" \
+        "T s s n d n s s" \
+        "created_at|$HB_SQL_TYPELABEL|$HB_SQL_STATUSLABEL|amount_ml|duration_sec|value|$HB_SQL_SOURCELABEL|replace(note,char(124),' — ')"
+
+    # 4. Sesi Kerja
+    _sheet "Sesi Kerja"
+    hb_xlsx_table "$SF" \
+        "SELECT started_at, ended_at, MAX(0, strftime('%s', COALESCE(ended_at, datetime('now','localtime'))) - strftime('%s', started_at)) AS dur, active_sec, source, note FROM work_sessions WHERE date(started_at) BETWEEN '$s' AND '$e' ORDER BY started_at" \
+        "Mulai|Selesai|Durasi|Waktu aktif|Status|Sumber|Catatan" \
+        "18 18 10 12 12 12 30" \
+        "T T d d s s s" \
+        "started_at|ended_at|dur|active_sec|CASE WHEN ended_at IS NULL THEN 'Berjalan' ELSE 'Selesai' END|$HB_SQL_SOURCELABEL|note" \
+        "label||sum|sum|||"
+
+    # 5–6. Aplikasi (bila ada data)
+    if [[ -n $(hb_sql "SELECT 1 FROM app_usage WHERE date(started_at) BETWEEN '$s' AND '$e' UNION SELECT 1 FROM app_events WHERE date(created_at) BETWEEN '$s' AND '$e' LIMIT 1;") ]]; then
+        _sheet Aplikasi
+        hb_xlsx_table "$SF" \
+            "SELECT a.*, a.focus_sec * 1.0 / NULLIF(SUM(a.focus_sec) OVER (), 0) AS share FROM ($(hb_apps_summary_sql "$s" "$e")) a ORDER BY a.focus_sec DESC" \
+            "Aplikasi|Waktu di depan|Porsi|Kali fokus|Dibuka|Ditutup|Pertama dipakai|Terakhir dipakai" \
+            "28 14 9 11 9 9 18 18" \
+            "s d p n n n T T" \
+            "app|focus_sec|share|focus_count|opens|closes|first_at|last_at" \
+            "label|sum||sum|sum|sum||"
+        _sheet "Log Aplikasi"
+        hb_xlsx_table "$SF" \
+            "SELECT started_at AS t, app, 'Fokus' AS kind, duration_sec AS dur, ended_at AS t2, title FROM app_usage
+               WHERE date(started_at) BETWEEN '$s' AND '$e' AND duration_sec >= 5
+             UNION ALL
+             SELECT created_at, app, CASE event WHEN 'open' THEN 'Dibuka' ELSE 'Ditutup' END, NULL, NULL, NULL FROM app_events
+               WHERE date(created_at) BETWEEN '$s' AND '$e'
+             ORDER BY 1" \
+            "Waktu|Aplikasi|Kejadian|Durasi|Sampai|Judul jendela" \
+            "18 28 11 10 18 50" \
+            "T s s d T s" \
+            "t|app|kind|dur|t2|title"
+    fi
+
+    # 7. Kamera (bila ada data)
+    if [[ -n $(hb_sql "SELECT 1 FROM vision_minutes WHERE substr(minute,1,10) BETWEEN '$s' AND '$e' LIMIT 1;") ]]; then
+        _sheet Kamera
+        hb_xlsx_table "$SF" \
+            "SELECT v.day, v.present_min * 60 AS present_sec, v.blinks * 1.0 / NULLIF(v.present_min, 0) AS blink_rate, v.distance_cm,
+                    v.bad_posture_ratio,
+                    (SELECT COUNT(*) FROM events WHERE event_type='vision' AND date(created_at)=v.day) AS alerts,
+                    (SELECT COUNT(*) FROM events WHERE event_type='eye' AND source='camera' AND date(created_at)=v.day) AS eye_cam
+             FROM v_vision_daily v WHERE v.day BETWEEN '$s' AND '$e' ORDER BY v.day" \
+            "Tanggal|Di depan layar|Kedipan / menit|Jarak rata-rata (cm)|Postur kurang baik|Peringatan kamera|Jeda mata (kamera)" \
+            "20 14 14 18 16 16 16" \
+            "D d f f p n n" \
+            "day|present_sec|blink_rate|distance_cm|bad_posture_ratio|alerts|eye_cam" \
+            "label|sum|avg|avg|avg|sum|sum"
+    fi
+    unset -f _sheet
+
+    n=${#SHEETS[@]}
+    {
+        echo '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        echo '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        echo '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        echo '<Default Extension="xml" ContentType="application/xml"/>'
+        echo '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        echo '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        for ((i = 1; i <= n; i++)); do
+            echo "<Override PartName=\"/xl/worksheets/sheet$i.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+        done
+        echo '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+        echo '</Types>'
+    } > "$tmp/[Content_Types].xml"
     cat > "$tmp/_rels/.rels" <<'XML'
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -282,58 +363,25 @@ XML
 <dcterms:created xsi:type="dcterms:W3CDTF">$(date -u '+%Y-%m-%dT%H:%M:%SZ')</dcterms:created>
 </cp:coreProperties>
 XML
-    cat > "$tmp/xl/workbook.xml" <<'XML'
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<bookViews><workbookView activeTab="0"/></bookViews>
-<sheets>
-<sheet name="Ringkasan" sheetId="1" r:id="rId1"/>
-<sheet name="Per Hari" sheetId="2" r:id="rId2"/>
-<sheet name="Aktivitas" sheetId="3" r:id="rId3"/>
-<sheet name="Sesi Kerja" sheetId="4" r:id="rId4"/>
-</sheets>
-<calcPr calcId="191029" fullCalcOnLoad="1"/>
-</workbook>
-XML
-    cat > "$tmp/xl/_rels/workbook.xml.rels" <<'XML'
-<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
-<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
-<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
-</Relationships>
-XML
-    hb_xlsx_styles > "$tmp/xl/styles.xml"
-
-    # 1. Ringkasan
-    hb_xlsx_summary_sheet "$tmp/xl/worksheets/sheet1.xml" "$s" "$e" "${title//_/ }"
-
-    # 2. Per Hari (dengan baris TOTAL berformula)
-    hb_xlsx_table "$tmp/xl/worksheets/sheet2.xml" "$(hb_summary_sql "$s" "$e" | sed 's/;[[:space:]]*$//')" \
-        "Tanggal|Hari|Sesi kerja|Waktu aktif|Air (ml)|Minum (kali)|Mata selesai|Pengingat mata|Mata %|Gerak selesai|Pengingat gerak|Gerak %|Peregangan|Pengingat peregangan|Postur|Pengingat postur|Fokus selesai|Waktu fokus|Jeda mindful|Jeda alami|Ditunda|Dilewati|Energi (1–5)" \
-        "20 9 11 11 10 9 9 10 8 9 10 8 11 12 8 10 9 11 9 9 9 9 9" \
-        "D s d d n n n n p n n p n n n n n d n n n n f" \
-        "day|$HB_SQL_DAYNAME|work_sec|active_sec|water_ml|water_count|eye_done|eye_reminders|CASE WHEN eye_reminders>0 THEN MIN(1.0,eye_done*1.0/eye_reminders) END|move_done|move_reminders|CASE WHEN move_reminders>0 THEN MIN(1.0,move_done*1.0/move_reminders) END|stretch_done|stretch_reminders|posture_done|posture_reminders|focus_done|focus_sec|break_done|idle_breaks|snoozed|skipped|NULLIF(energy_avg,'')" \
-        "label||sum|sum|sum|sum|sum|sum|ratio:G:H|sum|sum|ratio:J:K|sum|sum|sum|sum|sum|sum|sum|sum|sum|sum|avg"
-
-    # 3. Aktivitas (tanpa baris 'pengingat terkirim' agar mudah dibaca)
-    hb_xlsx_table "$tmp/xl/worksheets/sheet3.xml" \
-        "SELECT * FROM events WHERE date(created_at) BETWEEN '$s' AND '$e' AND status <> 'notified' ORDER BY created_at, id" \
-        "Waktu|Aktivitas|Status|Jumlah (ml)|Durasi|Energi (1–5)|Sumber|Catatan" \
-        "18 24 12 12 10 12 12 40" \
-        "T s s n d n s s" \
-        "created_at|$HB_SQL_TYPELABEL|$HB_SQL_STATUSLABEL|amount_ml|duration_sec|value|$HB_SQL_SOURCELABEL|note"
-
-    # 4. Sesi Kerja
-    hb_xlsx_table "$tmp/xl/worksheets/sheet4.xml" \
-        "SELECT started_at, ended_at, MAX(0, strftime('%s', COALESCE(ended_at, datetime('now','localtime'))) - strftime('%s', started_at)) AS dur, active_sec, source, note FROM work_sessions WHERE date(started_at) BETWEEN '$s' AND '$e' ORDER BY started_at" \
-        "Mulai|Selesai|Durasi|Waktu aktif|Status|Sumber|Catatan" \
-        "18 18 10 12 12 12 30" \
-        "T T d d s s s" \
-        "started_at|ended_at|dur|active_sec|CASE WHEN ended_at IS NULL THEN 'Berjalan' ELSE 'Selesai' END|$HB_SQL_SOURCELABEL|note" \
-        "label||sum|sum|||"
+    {
+        echo '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        echo '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        echo '<bookViews><workbookView activeTab="0"/></bookViews>'
+        echo '<sheets>'
+        for ((i = 1; i <= n; i++)); do echo "<sheet name=\"${SHEETS[$((i - 1))]}\" sheetId=\"$i\" r:id=\"rId$i\"/>"; done
+        echo '</sheets>'
+        echo '<calcPr calcId="191029" fullCalcOnLoad="1"/>'
+        echo '</workbook>'
+    } > "$tmp/xl/workbook.xml"
+    {
+        echo '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        echo '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        for ((i = 1; i <= n; i++)); do
+            echo "<Relationship Id=\"rId$i\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet$i.xml\"/>"
+        done
+        echo "<Relationship Id=\"rId$((n + 1))\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+        echo '</Relationships>'
+    } > "$tmp/xl/_rels/workbook.xml.rels"
 
     hb_zip_dir "$tmp" "$out"
     local rc=$?

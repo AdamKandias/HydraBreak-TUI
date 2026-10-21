@@ -93,3 +93,33 @@ REPORT_ATTACH_EXPORT="1"
 EXPORT_DIR=""
 # Kombinasi dari: xlsx (Excel) json md
 EXPORT_FORMATS="xlsx json md"
+
+# ── Log aplikasi ──────────────────────────────────────────────────
+# Mencatat aplikasi di depan layar (berapa lama, berapa kali dibuka/ditutup).
+# Hanya NAMA aplikasi; judul jendela dicatat hanya bila APP_TRACK_TITLES=1.
+APP_TRACKING="1"
+APP_SAMPLE_SEC="5"
+APP_TRACK_TITLES="0"
+# Aplikasi yang tidak dicatat (pisahkan koma), mis. "KeePassXC,1Password"
+APP_TRACK_EXCLUDE=""
+
+# ── Kamera (computer vision, opsional) ───────────────────────────
+# Butuh: hydrabreak vision setup  (Python + OpenCV + MediaPipe, berjalan lokal/offline).
+# Gambar TIDAK pernah disimpan atau dikirim — hanya angka (jarak, kedipan, postur).
+VISION_ENABLED="0"
+VISION_CAMERA_INDEX="0"
+# Frame per detik yang dianalisis (lebih tinggi = kedipan lebih akurat, CPU lebih tinggi)
+VISION_FPS="8"
+# Sudut pandang horizontal kamera (derajat) untuk estimasi jarak
+VISION_HFOV_DEG="70"
+VISION_BLINK="1"
+VISION_POSTURE="1"
+# Catat jeda mata otomatis saat kamu berpaling dari layar ≥ EYE_DURATION_SEC
+VISION_AUTO_EYE_BREAK="1"
+VISION_MIN_DISTANCE_CM="45"
+# Postur buruk terus-menerus selama N detik → peringatan
+VISION_POSTURE_SEC="60"
+VISION_MIN_BLINK_PER_MIN="8"
+VISION_ALERT_COOLDOWN_MIN="15"
+# Kamera dijeda otomatis saat aplikasi ini terbuka (kamera dipakai rapat)
+VISION_PAUSE_APPS="Zoom,Microsoft Teams,Webex,FaceTime,OBS Studio,Skype"

@@ -23,9 +23,9 @@ q() {
 connection = sqlite3.connect(sys.argv[1])
 buffer = ""
 cursor = None
-for line in sys.argv[2].splitlines(keepends=True):
-    buffer += line
-    if sqlite3.complete_statement(buffer):
+for ch in sys.argv[2]:
+    buffer += ch
+    if ch == ";" and sqlite3.complete_statement(buffer):
         cursor = connection.execute(buffer)
         buffer = ""
 if buffer.strip():
@@ -82,10 +82,41 @@ check "export range xlsx"                 "$H" export range "$(date +%Y-%m)-01" 
 E="$HYDRABREAK_HOME/data/exports"
 check "file Excel dibuat"                 test -s "$E/hydrabreak_daily_$(date +%F).xlsx"
 check "Excel = arsip ZIP valid"           unzip -tq "$E/hydrabreak_daily_$(date +%F).xlsx"
-check "Excel berisi 4 sheet"              bash -c "unzip -l '$E/hydrabreak_daily_$(date +%F).xlsx' | grep -c 'worksheets/sheet' | grep -qx 4"
+check "Excel berisi ≥4 sheet"             bash -c "(( \$(unzip -l '$E/hydrabreak_daily_$(date +%F).xlsx' | grep -c 'worksheets/sheet') >= 4 ))"
 check "file Markdown dibuat"              test -s "$E/hydrabreak_daily_$(date +%F).md"
 check "JSON valid (jq)"                   jq -e '.daily_summary | length == 7' "$(ls "$E"/hydrabreak_weekly_*.json | head -1)"
 check "status"                            "$H" status
+# ── Log aplikasi (sampel disimulasikan lewat HB_APP_OVERRIDE) ──
+q "DELETE FROM app_usage; DELETE FROM app_events; DELETE FROM app_state WHERE key LIKE 'app_%';"
+for s in "code|code,firefox" "code|code,firefox" "firefox|code,firefox,slack" "firefox|firefox,slack" "slack|firefox,slack"; do
+    HB_IDLE_OVERRIDE=2 HB_APP_OVERRIDE="$s" "$H" daemon --once >/dev/null 2>&1; sleep 1
+done
+check "nama aplikasi dinormalisasi (code → VS Code)" eq "SELECT COUNT(*) > 0 FROM app_usage WHERE app='Visual Studio Code';" 1
+check "rentang fokus bersambung antar-sampel"  eq "SELECT COUNT(*) FROM app_usage WHERE app='Visual Studio Code';" 1
+check "durasi VS Code tercatat"               eq "SELECT duration_sec >= 1 FROM app_usage WHERE app='Visual Studio Code';" 1
+check "aplikasi dibuka tercatat (Slack)"      eq "SELECT COUNT(*) FROM app_events WHERE app='Slack' AND event='open';" 1
+check "aplikasi ditutup tercatat (VS Code)"   eq "SELECT COUNT(*) FROM app_events WHERE app='Visual Studio Code' AND event='close';" 1
+HB_IDLE_OVERRIDE=900 HB_APP_OVERRIDE="slack|firefox,slack" "$H" daemon --once >/dev/null 2>&1
+check "idle menutup rentang aktif"            eq "SELECT value LIKE '|%' FROM app_state WHERE key='app_tracker';" 1
+check "laporan aplikasi"                      "$H" apps
+check "linimasa aplikasi"                     "$H" apps log
+"$H" config set APP_TRACK_EXCLUDE "Firefox" >/dev/null
+HB_IDLE_OVERRIDE=2 HB_APP_OVERRIDE="firefox|firefox" "$H" daemon --once >/dev/null 2>&1
+check "aplikasi dikecualikan tidak dicatat"   eq "SELECT COUNT(*) FROM app_usage WHERE app='Firefox' AND started_at >= datetime('now','localtime','-3 seconds');" 0
+"$H" config set APP_TRACK_EXCLUDE "" >/dev/null
+check "ekspor Excel berisi sheet Aplikasi"    bash -c "'$H' export daily xlsx >/dev/null && unzip -p '$E/hydrabreak_daily_$(date +%F).xlsx' xl/workbook.xml | grep -q 'Log Aplikasi'"
+
+# ── Kamera (tanpa webcam) ──
+if command -v python3 >/dev/null; then
+    check "selftest logika kamera (Python)"   python3 "$ROOT/vision/hydrabreak_vision.py" selftest
+fi
+"$H" config set VISION_ENABLED 1 >/dev/null
+q "INSERT INTO events(event_type,status,value,source,note) VALUES('vision','detected',38,'camera','vision_too_close|');"
+HB_IDLE_OVERRIDE=2 "$H" daemon --once >/dev/null 2>&1
+check "peringatan kamera diproses daemon"     eq "SELECT value = (SELECT MAX(id) FROM events WHERE event_type='vision') FROM app_state WHERE key='vision_last_alert_id';" 1
+check "status kamera"                         "$H" vision status
+"$H" config set VISION_ENABLED 0 >/dev/null
+check "doctor"                                "$H" doctor
 check "demo clear"                        "$H" demo clear
 check "data demo terhapus"                eq "SELECT COUNT(*) FROM events WHERE source='demo';" 0
 

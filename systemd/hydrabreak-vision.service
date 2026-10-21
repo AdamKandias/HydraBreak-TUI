@@ -1,0 +1,13 @@
+[Unit]
+Description=HydraBreak — pemantauan kamera (postur, mata, kehadiran)
+Documentation=file://@HB_ROOT@/README.md
+
+[Service]
+Type=simple
+ExecStart=@HB_BIN@ vision run
+Restart=on-failure
+RestartSec=30
+Environment=HB_SOURCE=camera
+
+[Install]
+WantedBy=default.target

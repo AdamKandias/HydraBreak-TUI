@@ -2,7 +2,7 @@
 # HydraBreak — core: path, konfigurasi, utilitas umum, dan akses SQLite.
 # Kompatibel dengan bash >= 3.2 (tanpa associative array / mapfile).
 
-HB_VERSION="1.0.0"
+HB_VERSION="2.0.0"
 
 # ── Path ──────────────────────────────────────────────────────────
 if [[ -n ${HYDRABREAK_HOME:-} ]]; then
@@ -16,7 +16,7 @@ HB_CONFIG_FILE="$HB_CONFIG_DIR/config"
 HB_DB="$HB_DATA_DIR/hydrabreak.sqlite3"
 HB_RUN_DIR="$HB_DATA_DIR/run"
 HB_SCHEMA="$HB_ROOT/db/schema.sql"
-HB_SCHEMA_VERSION=1
+HB_SCHEMA_VERSION=2
 HB_SOURCE="${HB_SOURCE:-cli}"
 
 # ── Warna (dimatikan bila bukan terminal atau NO_COLOR diset) ─────
@@ -64,6 +64,11 @@ hb_config_defaults() {
     MONTHLY_REPORT_ENABLED=1; MONTHLY_REPORT_TIME="21:10"
     REPORT_ATTACH_EXPORT=1
     EXPORT_DIR=""; EXPORT_FORMATS="xlsx json md"
+    APP_TRACKING=1; APP_SAMPLE_SEC=5; APP_TRACK_TITLES=0; APP_TRACK_EXCLUDE=""
+    VISION_ENABLED=0; VISION_CAMERA_INDEX=0; VISION_FPS=8; VISION_HFOV_DEG=70
+    VISION_BLINK=1; VISION_POSTURE=1; VISION_AUTO_EYE_BREAK=1
+    VISION_MIN_DISTANCE_CM=45; VISION_POSTURE_SEC=60; VISION_MIN_BLINK_PER_MIN=8
+    VISION_ALERT_COOLDOWN_MIN=15; VISION_PAUSE_APPS="Zoom,Microsoft Teams,Webex,FaceTime,OBS Studio,Skype"
 }
 
 hb_config_load() {
@@ -131,12 +136,15 @@ for character in sql:
 if buffer.strip():
     statements.append(buffer)
 
-cursor = None
+# Seperti sqlite3 CLI: hasil SETIAP statement yang mengembalikan baris dicetak
+# (mis. "BEGIN; INSERT…; SELECT changes(); DELETE…; COMMIT;").
+rows, columns = [], []
 try:
     for statement in statements:
         cursor = connection.execute(statement)
-    rows = cursor.fetchall() if cursor and cursor.description else []
-    columns = [item[0] for item in cursor.description] if cursor and cursor.description else []
+        if cursor.description:
+            columns = [item[0] for item in cursor.description]
+            rows.extend(cursor.fetchall())
     if mode == "json":
         print(json.dumps([dict(zip(columns, row)) for row in rows], ensure_ascii=False, separators=(",", ":")))
     elif mode == "csv":
