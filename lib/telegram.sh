@@ -66,18 +66,25 @@ $body" "$(hb_tg_primary)" "$markup"
 }
 
 # Menampilkan chat id dari pesan terbaru yang diterima bot
+# hb_tg_chatid [DETIK_MENUNGGU] — tampilkan chat id dari pesan yang diterima bot.
+# Dengan DETIK_MENUNGGU > 0, tunggu (long polling) sampai ada pesan masuk.
 hb_tg_chatid() {
-    local resp
-    resp=$(HB_TG_POLL_TIMEOUT=0 hb_tg_api getUpdates -d timeout=0) || hb_die "Gagal menghubungi Telegram"
-    hb_tg_ok "$resp" || hb_die "Telegram: $(printf '%s' "$resp" | jq -r '.description')"
-    local list
-    list=$(printf '%s' "$resp" | jq -r '[.result[] | (.message // .callback_query.message // empty) | .chat
-            | "\(.id)\t\(.first_name // .title // "")\t@\(.username // "-")"] | unique | .[]')
-    if [[ -z $list ]]; then
-        hb_warn "Belum ada pesan. Buka bot kamu di Telegram, kirim /start, lalu jalankan perintah ini lagi."
-        hb_warn "(Jika bot service sudah berjalan, pesan mungkin sudah terambil — hentikan dulu: systemctl --user stop hydrabreak-telegram)"
-        return 1
-    fi
+    local wait=${1:-0} resp list end
+    end=$(( $(hb_now) + wait ))
+    while :; do
+        resp=$(HB_TG_POLL_TIMEOUT=10 hb_tg_api getUpdates -d "timeout=$(( wait > 0 ? 10 : 0 ))") || hb_die "Gagal menghubungi Telegram (cek koneksi internet)"
+        hb_tg_ok "$resp" || hb_die "Telegram: $(printf '%s' "$resp" | jq -r '.description')"
+        list=$(printf '%s' "$resp" | jq -r '[.result[] | (.message // .callback_query.message // .my_chat_member // empty) | .chat
+                | "\(.id)\t\(.first_name // .title // "")\t@\(.username // "-")"] | unique | .[]')
+        [[ -n $list ]] && break
+        if (( $(hb_now) >= end )); then
+            hb_warn "Belum ada pesan masuk ke bot. Buka bot kamu di Telegram, kirim /start, lalu jalankan perintah ini lagi."
+            hb_warn "(Jika layanan bot sedang berjalan, pesan bisa sudah terambil olehnya — hentikan dulu: hydrabreak uninstall-service)"
+            return 1
+        fi
+        (( wait > 0 )) && printf '.' >&2
+    done
+    (( wait > 0 )) && echo >&2
     echo "Chat yang ditemukan (chat_id  nama  username):"
     printf '%s\n' "$list"
 }

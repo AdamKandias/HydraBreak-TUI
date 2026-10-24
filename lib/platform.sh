@@ -390,8 +390,7 @@ $([[ -n ${HYDRABREAK_HOME:-} ]] && printf '        <key>HYDRABREAK_HOME</key><st
 </dict>
 </plist>
 PLIST
-            launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1
-            launchctl bootstrap "gui/$(id -u)" "$plist" 2>/dev/null || launchctl load -w "$plist" ;;
+            hb_launchd_load "$label" "$plist" ;;
         startup)
             # Skrip VBS di folder Startup: berjalan saat login tanpa jendela & tanpa hak admin.
             local dir vbs run envp=""
@@ -412,11 +411,38 @@ PLIST
     esac
 }
 
+# launchctl bootout bersifat asinkron: tunggu sampai benar-benar hilang sebelum bootstrap,
+# lalu verifikasi. Tanpa ini bootstrap gagal ("Bootstrap failed: 5: Input/output error").
+hb_launchd_loaded() { launchctl print "gui/$(id -u)/$1" >/dev/null 2>&1; }
+hb_launchd_unload() {
+    local label=$1 i
+    hb_launchd_loaded "$label" || return 0
+    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1
+    for ((i = 0; i < 50; i++)); do hb_launchd_loaded "$label" || return 0; sleep 0.2; done
+    return 1
+}
+hb_launchd_load() {
+    local label=$1 plist=$2 i err=""
+    hb_launchd_unload "$label"
+    launchctl enable "gui/$(id -u)/$label" >/dev/null 2>&1
+    for ((i = 0; i < 5; i++)); do
+        err=$(launchctl bootstrap "gui/$(id -u)" "$plist" 2>&1) && break
+        hb_launchd_loaded "$label" && break
+        sleep 1
+    done
+    if ! hb_launchd_loaded "$label"; then
+        launchctl load -w "$plist" >/dev/null 2>&1
+        hb_launchd_loaded "$label" || { hb_warn "launchd gagal memuat $label: ${err:-tidak diketahui}"; return 1; }
+    fi
+    launchctl kickstart "gui/$(id -u)/$label" >/dev/null 2>&1
+    return 0
+}
+
 hb_service_stop() {
     local name=$1 pid
     case $(hb_service_backend) in
         systemd) systemctl --user stop "hydrabreak-$name.service" 2>/dev/null ;;
-        launchd) launchctl bootout "gui/$(id -u)/com.hydrabreak.$name" >/dev/null 2>&1 \
+        launchd) hb_launchd_unload "com.hydrabreak.$name" \
                     || launchctl unload "$(hb_launchd_plist "$name")" >/dev/null 2>&1 ;;
     esac
     pid=$(hb_service_pid "$name") && kill "$pid" 2>/dev/null

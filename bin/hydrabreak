@@ -149,9 +149,16 @@ cmd_telegram() {
             printf 'Token bot: '; IFS= read -r tok
             [[ -n $tok ]] || hb_die "Token kosong"
             hb_config_set TELEGRAM_BOT_TOKEN "$tok"
-            echo "2) Buka bot kamu di Telegram dan kirim /start. Tekan Enter jika sudah."
-            IFS= read -r _
-            local out first; out=$(hb_tg_chatid) || exit 1
+            local me user out first
+            me=$(HB_TG_POLL_TIMEOUT=0 hb_tg_api getMe)
+            hb_tg_ok "$me" || hb_die "Token tidak valid: $(printf '%s' "$me" | jq -r '.description // "tidak bisa terhubung"')"
+            user=$(printf '%s' "$me" | jq -r '.result.username')
+            hb_ok "Token valid — bot: @$user"
+            # Layanan bot yang sedang berjalan akan "mengambil" pesan /start → hentikan sementara
+            hb_service_stop telegram
+            echo "2) Buka https://t.me/$user di Telegram lalu tekan START (atau kirim /start)."
+            printf '   Menunggu pesan masuk (maks. 2 menit)'
+            out=$(hb_tg_chatid 120) || exit 1
             echo "$out"
             first=$(printf '%s\n' "$out" | awk -F'\t' '/^-?[0-9]+\t/{print $1; exit}')
             printf 'Chat ID [%s]: ' "$first"; IFS= read -r cid; cid=${cid:-$first}

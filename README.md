@@ -249,10 +249,14 @@ Perintah ini membuat lingkungan Python tersendiri dan memasang MediaPipe + OpenC
 
 ### Uninstall
 
+Cara cepat (semua OS, dari folder repo):
+
 ```bash
 ./uninstall.sh            # hapus perintah, launcher, dan layanan (data tetap disimpan)
-./uninstall.sh --purge    # sekaligus hapus config, database, ekspor, dan modul kamera
+./uninstall.sh --purge    # + hapus config, database, ekspor, log, dan modul kamera
 ```
+
+Lihat bagian **🗑️ Uninstall total** di bawah untuk membersihkan **semua** sisa di masing-masing OS.
 
 ---
 
@@ -330,7 +334,105 @@ Hentikan dengan `Ctrl+C`. Menutup TUI **tidak** mematikan daemon.
 | Log aplikasi kosong (Linux) | GNOME Wayland: pasang ekstensi Window Calls. X11: `sudo apt install x11-utils`. Cek dengan `hydrabreak doctor`. |
 | `$'\r': command not found` (Windows) | `git config --global core.autocrlf input`, lalu clone ulang. |
 | Kamera "tidak tersedia" | Tutup aplikasi lain yang memakai kamera. macOS: izinkan Kamera untuk Terminal. Ubah `VISION_CAMERA_INDEX` jika punya lebih dari satu kamera. |
+| `telegram setup`: "Belum ada pesan masuk" | Buka link `t.me/<nama_bot>` yang ditampilkan, tekan **START**, lalu tunggu. Setup menunggu hingga 2 menit. Jika masih gagal, jalankan `hydrabreak telegram chatid` setelah mengirim pesan apa saja ke bot. |
+| macOS: "Try running `launchctl bootstrap` as root" | Sudah diperbaiki (HydraBreak kini menunggu layanan lama berhenti). Jalankan ulang `hydrabreak install-service`, lalu cek `hydrabreak service-status`. |
 | TUI berantakan / terpotong | Perbesar jendela terminal (minimal 72×26 untuk tampilan penuh). Di Windows pakai Windows Terminal. |
+
+---
+
+## 🗑️ Uninstall total
+
+Langkah berikut menghapus HydraBreak **sepenuhnya**: layanan, perintah, launcher, data, modul kamera, dan pengaturan PATH. ⚠️ Langkah 1 menghapus seluruh riwayat (database & file ekspor). Ekspor dulu bila masih diperlukan, misalnya `hydrabreak export monthly xlsx`.
+
+### 🐧 Linux / WSL
+
+```bash
+# 1. Hentikan & hapus layanan, perintah, launcher, data (dari folder repo)
+cd HydraBreak-TUI
+./uninstall.sh --purge
+
+# 2. Pastikan tidak ada sisa layanan/proses
+systemctl --user list-unit-files | grep hydrabreak      # harus kosong
+pkill -f 'hydrabreak' ; pkill -f hydrabreak_vision.py
+rm -f ~/.config/systemd/user/hydrabreak-*.service && systemctl --user daemon-reload
+
+# 3. Hapus folder repo
+cd .. && rm -rf HydraBreak-TUI
+
+# 4. Hapus baris PATH yang ditambahkan (jika ada) dari ~/.bashrc:
+#    export PATH="$HOME/.local/bin:$PATH"
+```
+
+Opsional:
+- Copot ekstensi GNOME *Window Calls* lewat aplikasi **Extensions**.
+- Copot dependensi jika tidak dipakai aplikasi lain: `sudo apt remove jq wmctrl xprintidle`. **Jangan** hapus `sqlite3`/`curl`/`zip` bila ragu, karena banyak program memakainya.
+- **WSL:** `./uninstall.sh` juga menghapus `HydraBreak-*.vbs` di folder Startup Windows. Cek manual di `shell:startup` (ketik di Win+R).
+
+### 🍎 macOS
+
+```bash
+# 1. Hentikan & hapus layanan, perintah, launcher, data (dari folder repo)
+cd HydraBreak-TUI
+./uninstall.sh --purge
+
+# 2. Pastikan LaunchAgents benar-benar hilang
+for s in daemon telegram vision; do launchctl bootout gui/$(id -u)/com.hydrabreak.$s 2>/dev/null; done
+rm -f ~/Library/LaunchAgents/com.hydrabreak.*.plist
+launchctl list | grep hydrabreak                         # harus kosong
+pkill -f hydrabreak ; pkill -f hydrabreak_vision.py
+
+# 3. Hapus sisa file & folder repo
+rm -f ~/Applications/HydraBreak.command ~/.local/bin/hydrabreak
+rm -rf ~/.config/hydrabreak ~/.local/share/hydrabreak
+cd .. && rm -rf HydraBreak-TUI
+
+# 4. Hapus baris PATH dari ~/.zshrc (jika ditambahkan):
+#    export PATH="$HOME/.local/bin:$PATH"
+```
+
+Opsional:
+- Cabut izin yang pernah diberikan: System Settings → Privacy & Security → **Camera** / **Accessibility**, lalu matikan Terminal (bila hanya dipakai untuk HydraBreak).
+- `brew uninstall alerter jq`, bila tidak dipakai aplikasi lain.
+
+### 🪟 Windows (Git Bash)
+
+Di **Git Bash**:
+
+```bash
+cd HydraBreak-TUI
+./uninstall.sh --purge       # hentikan layanan, hapus Startup .vbs, Start Menu, ~/bin/hydrabreak, data
+cd .. && rm -rf HydraBreak-TUI
+```
+
+Lalu pastikan bersih lewat **PowerShell**:
+
+```powershell
+# Hentikan proses HydraBreak yang mungkin masih berjalan (bash, sensor PowerShell, kamera)
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'hydrabreak|sensor\.ps1' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+# Hapus sisa file
+Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup\HydraBreak-*.vbs" -ErrorAction SilentlyContinue
+Remove-Item "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\HydraBreak.bat" -ErrorAction SilentlyContinue
+Remove-Item "$env:USERPROFILE\bin\hydrabreak" -ErrorAction SilentlyContinue
+Remove-Item "$env:USERPROFILE\.config\hydrabreak", "$env:USERPROFILE\.local\share\hydrabreak" -Recurse -Force -ErrorAction SilentlyContinue
+```
+
+Opsional: copot dependensi yang dipasang khusus untuk HydraBreak:
+
+```powershell
+winget uninstall -e --id SQLite.SQLite
+winget uninstall -e --id jqlang.jq
+```
+
+### 🤖 Bot Telegram
+
+Uninstall tidak menghapus bot di server Telegram. Bila tidak dipakai lagi, buka **@BotFather** → `/mybots` → pilih bot → **Delete Bot**. Ini juga membuat token lama tidak berlaku.
+
+### Catatan
+
+- Jika `EXPORT_DIR` pernah diubah ke folder lain, file ekspor di sana **tidak** ikut terhapus. Hapus manual.
+- Jika memakai `HYDRABREAK_HOME`, hapus folder tersebut secara manual.
 
 ---
 
