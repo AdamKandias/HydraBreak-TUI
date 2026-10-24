@@ -95,52 +95,242 @@ Setiap pengingat punya alasan dan sumber. Isi lengkapnya bisa dibuka dari TUI (t
 
 ## 📥 Instalasi
 
-### Ubuntu / Debian
+Ringkasnya ada tiga langkah, sama di semua OS: **pasang dependensi → clone repo → jalankan `./install.sh`**. Installer akan:
+
+1. memeriksa dan (dengan konfirmasi) memasang dependensi yang kurang,
+2. memasang perintah `hydrabreak` (`~/.local/bin` di Linux/macOS, `~/bin` di Windows),
+3. membuat config `~/.config/hydrabreak/config` dan database,
+4. membuat launcher (menu aplikasi Linux, `~/Applications` macOS, Start Menu Windows),
+5. menawarkan layanan latar belakang agar pengingat & log aplikasi berjalan otomatis saat login.
+
+Opsi installer: `-y` (tanpa tanya), `--service` (langsung aktifkan layanan), `--vision` (sekalian pasang modul kamera).
+
+### 🐧 Linux (Ubuntu / Debian)
+
+**1. Pasang dependensi**
 
 ```bash
-sudo apt install -y bash sqlite3 curl jq zip libnotify-bin
-cd HydraBreak
-./install.sh            # -y tanpa tanya · --service aktifkan layanan · --vision pasang modul kamera
+sudo apt update
+sudo apt install -y git bash sqlite3 curl jq zip libnotify-bin
 ```
 
-Untuk log aplikasi di **GNOME Wayland** (default Ubuntu 22.04+), pasang ekstensi [Window Calls](https://extensions.gnome.org/extension/4724/window-calls/). GNOME tidak mengizinkan aplikasi membaca jendela aktif tanpa ekstensi. Di X11, `xprop` sudah cukup (opsional `wmctrl`).
-
-### macOS
+**2. Clone dan install**
 
 ```bash
-brew install jq                       # sqlite3, curl, zip sudah bawaan
-cd HydraBreak && ./install.sh
-brew install vjeantet/tap/alerter     # opsional: tombol Selesai/Tunda di notifikasi
+git clone https://github.com/AdamKandias/HydraBreak-TUI.git
+cd HydraBreak-TUI
+chmod +x install.sh
+./install.sh
 ```
 
-Launcher `~/Applications/HydraBreak.command` dibuat (klik dua kali untuk membuka Terminal). Layanan dipasang sebagai LaunchAgents dan berjalan otomatis saat login.
-
-### Windows 10/11
-
-**Opsi A — Git Bash** (disarankan):
+**3. Pastikan perintah `hydrabreak` dikenali.** Jika muncul `command not found`, tambahkan `~/.local/bin` ke PATH:
 
 ```bash
-# Di PowerShell/CMD:
-winget install -e --id Git.Git
-winget install -e --id SQLite.SQLite
-winget install -e --id jqlang.jq
-# Lalu buka "Git Bash":
-cd HydraBreak && ./install.sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
 ```
 
-**Opsi B — WSL (Ubuntu):** ikuti langkah Ubuntu di dalam WSL. Notifikasi, idle, dan log aplikasi tetap membaca **desktop Windows** lewat `powershell.exe`.
+**4. (Untuk log aplikasi) sesuaikan dengan desktop kamu:**
 
-Installer memasang perintah `hydrabreak`, launcher di Start Menu, dan layanan di folder Startup (berjalan tanpa jendela dan tanpa hak admin). Pakai **Windows Terminal** untuk tampilan TUI terbaik.
+| Desktop | Yang perlu dipasang |
+|---|---|
+| GNOME **Wayland** (default Ubuntu 22.04+) | Ekstensi [Window Calls](https://extensions.gnome.org/extension/4724/window-calls/). Buka link, aktifkan, lalu logout/login. GNOME tidak mengizinkan aplikasi membaca jendela aktif tanpa ekstensi. |
+| GNOME/XFCE/dll. di **X11** | `sudo apt install x11-utils wmctrl` (berisi `xprop`) |
+| KDE Plasma Wayland | `kdotool` |
 
-> Repo memakai `.gitattributes` agar skrip `.sh` tetap ber-akhiran baris LF walau di-clone di Windows. Akhiran CRLF akan membuat bash gagal.
+Cek jenis sesi dengan `echo $XDG_SESSION_TYPE`.
 
-### Cek lingkungan
+**5. Verifikasi**
 
 ```bash
 hydrabreak doctor
 ```
 
-**Kebutuhan:** bash ≥ 3.2, `sqlite3` CLI (atau Python 3 sebagai backend SQLite), `curl`, `jq`, dan `zip` (cadangan: PowerShell/Python). Untuk kamera dibutuhkan Python 3.9–3.12 (mode penuh MediaPipe; `uv` bisa menyediakannya otomatis) atau Python 3 apa pun (mode lite OpenCV).
+### 🍎 macOS
+
+**1. Pasang dependensi.** `bash`, `sqlite3`, `curl`, dan `zip` sudah bawaan macOS; yang perlu ditambah hanya `jq` (macOS 15+ sudah punya). Jika belum ada [Homebrew](https://brew.sh):
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+brew install jq git
+brew install vjeantet/tap/alerter     # opsional: tombol Selesai/Tunda di notifikasi
+```
+
+**2. Clone dan install** (di aplikasi **Terminal**)
+
+```bash
+git clone https://github.com/AdamKandias/HydraBreak-TUI.git
+cd HydraBreak-TUI
+chmod +x install.sh
+./install.sh
+```
+
+**3. Tambahkan `~/.local/bin` ke PATH** (shell default macOS adalah zsh):
+
+```bash
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+source ~/.zshrc
+```
+
+**4. Izin macOS** (diminta otomatis saat pertama dipakai):
+
+| Izin | Untuk | Lokasi |
+|---|---|---|
+| Notifikasi | Pengingat | System Settings → Notifications → Script Editor / alerter |
+| Kamera *(opsional)* | Modul kamera | System Settings → Privacy & Security → Camera → Terminal |
+| Accessibility *(opsional)* | Judul jendela (`APP_TRACK_TITLES=1`) | System Settings → Privacy & Security → Accessibility → Terminal |
+
+**5. Verifikasi:** `hydrabreak doctor`
+
+Hasilnya: launcher `~/Applications/HydraBreak.command` (klik dua kali untuk membuka TUI di Terminal), dan layanan sebagai LaunchAgents yang berjalan otomatis saat login.
+
+### 🪟 Windows 10 / 11
+
+Ada dua cara. **Git Bash** paling sederhana; **WSL** cocok jika kamu sudah memakai Ubuntu di Windows.
+
+#### Opsi A — Git Bash (disarankan)
+
+**1. Pasang dependensi** di **PowerShell** atau **Command Prompt**:
+
+```powershell
+winget install -e --id Git.Git
+winget install -e --id SQLite.SQLite
+winget install -e --id jqlang.jq
+winget install -e --id Microsoft.WindowsTerminal   # opsional, tampilan TUI lebih baik
+```
+
+Tutup lalu buka ulang terminal agar PATH baru terbaca.
+
+**2. Clone dan install** di **Git Bash** (cari "Git Bash" di Start Menu):
+
+```bash
+git clone https://github.com/AdamKandias/HydraBreak-TUI.git
+cd HydraBreak-TUI
+./install.sh
+```
+
+Jika `sqlite3`/`jq` belum ada, installer menawarkan memasangnya lewat winget. Setelah itu tutup dan buka lagi Git Bash, lalu jalankan `./install.sh` sekali lagi.
+
+**3. Verifikasi:** `hydrabreak doctor`. Perintah dipasang di `~/bin`, yang sudah otomatis ada di PATH Git Bash.
+
+Hasilnya: shortcut **HydraBreak** di Start Menu, dan layanan di folder Startup (berjalan tanpa jendela dan tanpa hak admin). Notifikasi muncul sebagai Windows Toast.
+
+> 💡 Agar TUI tampil rapi, buka Git Bash di **Windows Terminal**: Settings → Profiles → Add new → Command line `"C:\Program Files\Git\bin\bash.exe" -li`.
+
+#### Opsi B — WSL (Ubuntu di Windows)
+
+```powershell
+wsl --install -d Ubuntu      # di PowerShell (Admin), sekali saja, lalu restart
+```
+
+Setelah itu buka **Ubuntu**, lalu ikuti langkah [Linux](#-linux-ubuntu--debian) di atas (tanpa `libnotify-bin`). HydraBreak mendeteksi WSL secara otomatis: notifikasi, idle, dan log aplikasi tetap membaca **desktop Windows** lewat `powershell.exe`, dan layanan dipasang di folder Startup Windows.
+
+> ⚠️ Git di Windows kadang mengubah akhir baris menjadi CRLF, yang membuat bash gagal (`$'\r': command not found`). Repo ini sudah memakai `.gitattributes` untuk mencegahnya. Jika error tetap muncul: `git config --global core.autocrlf input`, lalu clone ulang.
+
+### 📷 Modul kamera (opsional, semua OS)
+
+```bash
+hydrabreak vision setup
+```
+
+Perintah ini membuat lingkungan Python tersendiri dan memasang MediaPipe + OpenCV (±100 MB, sekali saja). Mode penuh butuh **Python 3.9–3.12**. Jika [uv](https://docs.astral.sh/uv/) terpasang, versi yang tepat diunduh otomatis. Tanpa itu, setup turun ke **mode lite** (OpenCV saja). Di Ubuntu, pasang dulu `sudo apt install python3-venv`.
+
+### Kebutuhan lengkap
+
+| Komponen | Linux | macOS | Windows |
+|---|---|---|---|
+| bash ≥ 3.2 | bawaan | bawaan | Git Bash / WSL |
+| SQLite | `sqlite3` (atau Python 3) | bawaan | `SQLite.SQLite` (atau Python 3) |
+| curl | `curl` | bawaan | bawaan Git Bash |
+| jq | `jq` | `brew install jq` | `jqlang.jq` |
+| zip (membuat .xlsx) | `zip` | bawaan | otomatis via PowerShell |
+| Notifikasi | `libnotify-bin` | bawaan (opsional `alerter`) | bawaan (Toast) |
+| Kamera *(opsional)* | Python 3.9–3.12 + `python3-venv` | Python 3.9–3.12 / uv | Python 3.9–3.12 / uv |
+
+### Uninstall
+
+```bash
+./uninstall.sh            # hapus perintah, launcher, dan layanan (data tetap disimpan)
+./uninstall.sh --purge    # sekaligus hapus config, database, ekspor, dan modul kamera
+```
+
+---
+
+## ▶️ Menjalankan
+
+### Langkah pertama setelah install
+
+**1. Buka HydraBreak**
+
+| Cara | Linux | macOS | Windows |
+|---|---|---|---|
+| Terminal | `hydrabreak` | `hydrabreak` | `hydrabreak` (di Git Bash/WSL) |
+| Launcher | menu aplikasi → **HydraBreak** | klik dua kali `~/Applications/HydraBreak.command` | Start Menu → **HydraBreak** |
+| Tanpa install | `./bin/hydrabreak` dari folder repo | `./bin/hydrabreak` | `./bin/hydrabreak` |
+
+**2. Pastikan pengingat aktif.** Di bagian bawah dashboard harus tertulis **● REMINDER ON**. Jika **REMINDER OFF**, tekan `D` di TUI atau jalankan:
+
+```bash
+hydrabreak install-service     # berjalan otomatis setiap login
+hydrabreak service-status      # cek: daemon harus "berjalan"
+```
+
+**3. Mulai bekerja.** Sesi kerja dimulai **otomatis** saat ada aktivitas keyboard/mouse, atau tekan `k` di TUI. Pengingat minum, mata, gerak, peregangan, dan postur mulai menghitung sejak sesi dimulai. Log aplikasi langsung mencatat aplikasi yang kamu pakai.
+
+**4. Tanggapi pengingat.** Saat notifikasi muncul, klik **Selesai/Tunda/Lewati** (jika tersedia), atau catat lewat TUI: `w` minum, `e` jeda mata, `m` gerak, `s` peregangan, `p` postur.
+
+**5. (Opsional) Hubungkan Telegram**
+
+```bash
+hydrabreak telegram setup      # ikuti panduan: token dari @BotFather → kirim /start ke bot
+hydrabreak install-service     # aktifkan bot & laporan otomatis
+```
+
+**6. (Opsional) Aktifkan kamera**
+
+```bash
+hydrabreak vision setup                # sekali saja
+hydrabreak vision calibrate --preview  # duduk tegak 6 detik sebagai acuan postur
+hydrabreak vision enable               # pemantauan berjalan di latar belakang
+```
+
+### Menjalankan manual (tanpa layanan)
+
+Berguna untuk mencoba, debugging, atau di sistem tanpa systemd/launchd. Jalankan masing-masing di tab terminal terpisah:
+
+```bash
+hydrabreak daemon        # pengingat + log aplikasi + laporan terjadwal (wajib)
+hydrabreak bot           # bot Telegram (opsional)
+hydrabreak vision run    # kamera (opsional)
+hydrabreak               # TUI
+```
+
+Hentikan dengan `Ctrl+C`. Menutup TUI **tidak** mematikan daemon.
+
+### Perintah sehari-hari
+
+| Kebutuhan | Perintah |
+|---|---|
+| Lihat ringkasan cepat | `hydrabreak status` |
+| Laporan hari ini / minggu ini | `hydrabreak report daily` · `hydrabreak report weekly` |
+| Aplikasi yang dipakai hari ini | `hydrabreak apps` · linimasa: `hydrabreak apps log` |
+| Ekspor ke Excel | `hydrabreak export weekly xlsx` → `~/.local/share/hydrabreak/exports/` |
+| Status layanan / log | `hydrabreak service-status` · `hydrabreak logs daemon` |
+| Ubah pengaturan | TUI → `c`, atau `hydrabreak config set WATER_INTERVAL_MIN 60` |
+| Cek masalah | `hydrabreak doctor` |
+| Matikan layanan | `hydrabreak uninstall-service` |
+
+### Mengatasi masalah umum
+
+| Gejala | Solusi |
+|---|---|
+| `hydrabreak: command not found` | Tambahkan `~/.local/bin` (Linux/macOS) ke PATH, lalu buka terminal baru. Atau jalankan `./bin/hydrabreak` dari folder repo. |
+| Dashboard **REMINDER OFF** | `hydrabreak install-service`, lalu `hydrabreak logs daemon` untuk melihat error. |
+| Notifikasi tidak muncul | Linux: `sudo apt install libnotify-bin`. macOS: izinkan notifikasi Script Editor. Semua OS: cek `DESKTOP_NOTIFY="1"` dan jam tenang (`QUIET_HOURS_*`). |
+| Log aplikasi kosong (Linux) | GNOME Wayland: pasang ekstensi Window Calls. X11: `sudo apt install x11-utils`. Cek dengan `hydrabreak doctor`. |
+| `$'\r': command not found` (Windows) | `git config --global core.autocrlf input`, lalu clone ulang. |
+| Kamera "tidak tersedia" | Tutup aplikasi lain yang memakai kamera. macOS: izinkan Kamera untuk Terminal. Ubah `VISION_CAMERA_INDEX` jika punya lebih dari satu kamera. |
+| TUI berantakan / terpotong | Perbesar jendela terminal (minimal 72×26 untuk tampilan penuh). Di Windows pakai Windows Terminal. |
 
 ---
 
