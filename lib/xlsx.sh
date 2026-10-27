@@ -332,6 +332,27 @@ hb_export_xlsx() {
             "day|present_sec|blink_rate|distance_cm|bad_posture_ratio|alerts|eye_cam" \
             "label|sum|avg|avg|avg|sum|sum"
     fi
+
+    # 8. Log Perangkat (bila ada data)
+    if [[ -n $(hb_sql "SELECT 1 FROM device_events WHERE date(created_at) BETWEEN '$s' AND '$e' LIMIT 1;") ]]; then
+        _sheet "Log Perangkat"
+        hb_xlsx_table "$SF" \
+            "SELECT created_at,
+                    CASE kind WHEN 'power' THEN 'Daya' WHEN 'screen' THEN 'Layar' WHEN 'presence' THEN 'Kehadiran'
+                      WHEN 'usb' THEN 'USB' WHEN 'network' THEN 'Jaringan' WHEN 'battery' THEN 'Baterai' ELSE kind END AS kind_l,
+                    CASE event WHEN 'boot' THEN 'Dinyalakan' WHEN 'shutdown' THEN 'Dimatikan' WHEN 'sleep' THEN 'Tidur (suspend)'
+                      WHEN 'resume' THEN 'Bangun dari tidur' WHEN 'daemon_start' THEN 'Daemon mulai' WHEN 'daemon_stop' THEN 'Daemon berhenti'
+                      WHEN 'lock' THEN 'Layar dikunci' WHEN 'unlock' THEN 'Layar dibuka' WHEN 'idle' THEN 'Mulai idle'
+                      WHEN 'active' THEN 'Aktif kembali' WHEN 'plug' THEN 'Dicolok' WHEN 'unplug' THEN 'Dicabut'
+                      WHEN 'connect' THEN 'Tersambung' WHEN 'disconnect' THEN 'Terputus' WHEN 'ac_on' THEN 'Charger dicolok'
+                      WHEN 'ac_off' THEN 'Charger dicabut' WHEN 'low' THEN 'Baterai lemah' ELSE event END AS event_l,
+                    detail
+             FROM device_events WHERE date(created_at) BETWEEN '$s' AND '$e' ORDER BY created_at, id" \
+            "Waktu|Kategori|Kejadian|Detail" \
+            "18 14 24 40" \
+            "T s s s" \
+            "created_at|kind_l|event_l|detail"
+    fi
     unset -f _sheet
 
     n=${#SHEETS[@]}

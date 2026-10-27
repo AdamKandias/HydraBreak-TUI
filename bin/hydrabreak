@@ -18,7 +18,7 @@ HB_BIN_DIR=$(hb_resolve "${BASH_SOURCE[0]}")
 HB_ROOT=$(cd "$HB_BIN_DIR/.." && pwd)
 HB_BIN="$HB_BIN_DIR/hydrabreak"
 
-for _m in core platform activity reports exporter xlsx notify apps vision telegram daemon tui; do
+for _m in core platform activity reports exporter xlsx notify apps device vision telegram daemon tui; do
     # shellcheck disable=SC1090
     . "$HB_ROOT/lib/$_m.sh"
 done
@@ -52,6 +52,8 @@ ${C_BOLD}LAPORAN & EKSPOR${C_RESET}
 ${C_BOLD}LOG APLIKASI${C_RESET}
   hydrabreak apps [daily|weekly|monthly|range a b]   durasi tiap aplikasi, berapa kali dibuka/ditutup
   hydrabreak apps log [YYYY-MM-DD]          linimasa aplikasi hari itu
+  hydrabreak timeline [YYYY-MM-DD]          linimasa perangkat: nyala/mati, tidur, kunci layar,
+                                            idle, USB, jaringan, baterai, aplikasi & aktivitas
 
 ${C_BOLD}KAMERA (opsional)${C_RESET}
   hydrabreak vision setup [--lite]          pasang modul kamera (Python + MediaPipe/OpenCV)
@@ -389,6 +391,7 @@ main() {
         service-status) cmd_service_status ;;
         logs|log-service) hb_service_logs "${1:-daemon}" ;;
         apps|aplikasi) cmd_apps "$@" ;;
+        timeline|linimasa|device|perangkat) hb_device_timeline "${1:-}" ;;
         vision|kamera|camera) cmd_vision "$@" ;;
         doctor) cmd_doctor ;;
         config) cmd_config "$@" ;;

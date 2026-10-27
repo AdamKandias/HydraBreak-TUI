@@ -267,7 +267,7 @@ tui_draw_dashboard() {
     # Menu
     buf+="  ${C_BOLD}${C_CYAN}AKSI CEPAT${C_RESET}  ${C_BLUE}[w] Minum${C_RESET}  ${C_MAGENTA}[e] Mata${C_RESET}  ${C_GREEN}[m] Gerak${C_RESET}  ${C_YELLOW}[s] Regang${C_RESET}  ${C_CYAN}[p] Postur${C_RESET}  [b] Napas$nl"
     buf+="  ${C_BOLD}${C_MAGENTA}SESI${C_RESET}       [k] Kerja  ${C_MAGENTA}[f] Fokus${C_RESET}  [n] Energi  ${C_YELLOW}[d] DND${C_RESET}  [z] Tunda$nl"
-    buf+="  ${C_BOLD}${C_DIM}LAINNYA${C_RESET}     [a] Aplikasi [v] Kamera [r] Laporan [x] Ekspor [t] Telegram ${C_CYAN}[c] Atur${C_RESET} [?] [q]$nl"
+    buf+="  ${C_BOLD}${C_DIM}LAINNYA${C_RESET}     [a] Aplikasi [l] Linimasa [v] Kamera [r] Laporan [x] Ekspor [t] Telegram ${C_CYAN}[c] Atur${C_RESET} [?] [q]$nl"
     if [[ -n $TUI_FLASH ]] && (( now <= TUI_FLASH_UNTIL )); then
         buf+="$nl  ${C_BOLD}${C_GREEN}$TUI_FLASH${C_RESET}$nl"
     fi
@@ -644,6 +644,7 @@ TUI_SETTINGS=(
     "APP_TRACKING|bool|Log aplikasi"
     "APP_TRACK_TITLES|bool|  Catat judul jendela"
     "APP_TRACK_EXCLUDE|text|  Aplikasi dikecualikan (koma)"
+    "DEVICE_LOG|bool|Log perangkat (USB, jaringan, …)"
     "VISION_ENABLED|bool|Pemantauan kamera"
     "VISION_FPS|int|  Frame/detik dianalisis"
     "VISION_BLINK|bool|  Deteksi kedipan"
@@ -766,6 +767,16 @@ tui_apps() {
     esac
 }
 
+tui_timeline() {
+    tui_title "🕒  Linimasa perangkat" "Nyala/mati, tidur, kunci layar, idle, USB, jaringan, baterai, aplikasi"
+    printf '  [1] Hari ini\n  [2] Tanggal lain\n  [q] Kembali\n'
+    tui_key 120 || return
+    case $KEY in
+        1) tui_pager "$(hb_device_timeline)" ;;
+        2) tui_input "Tanggal (YYYY-MM-DD)" "$(hb_date_add "$(hb_today)" '-1 day')"; tui_pager "$(hb_device_timeline "$INPUT" 2>&1)" ;;
+    esac
+}
+
 # Jalankan perintah interaktif di layar normal (keluar sementara dari TUI)
 tui_run_outside() {
     tui_leave
@@ -817,6 +828,7 @@ TOMBOL DASHBOARD
   z  Tunda/lewati pengingat  D  Jalankan daemon pengingat
   r  Laporan                 x  Ekspor Excel/JSON/Markdown
   a  Log aplikasi            v  Kamera (postur/mata)
+  l  Linimasa perangkat
   t  Telegram                c  Pengaturan
   i  Dasar ilmiah            q  Keluar
 
@@ -858,6 +870,7 @@ tui_main() {
         case $KEY in
             w|W) tui_water ;;
             a|A) tui_apps ;;
+            l|L) tui_timeline ;;
             v|V) tui_vision ;;
             e|E) tui_eye_break ;;
             m|M|g) tui_move_break ;;

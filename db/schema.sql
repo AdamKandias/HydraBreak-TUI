@@ -137,4 +137,15 @@ SELECT substr(minute, 1, 10) AS day,
 FROM vision_minutes
 GROUP BY substr(minute, 1, 10);
 
-PRAGMA user_version = 2;
+-- ── v3: log perangkat ────────────────────────────────────────────
+-- Nyala/mati, tidur/bangun, kunci layar, idle↔aktif, USB, jaringan, baterai (lihat lib/device.sh)
+CREATE TABLE IF NOT EXISTS device_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind       TEXT NOT NULL,              -- power | screen | presence | usb | network | battery
+    event      TEXT NOT NULL,
+    detail     TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_device_events_created ON device_events(created_at);
+
+PRAGMA user_version = 3;

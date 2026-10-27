@@ -116,6 +116,24 @@ HB_IDLE_OVERRIDE=2 "$H" daemon --once >/dev/null 2>&1
 check "peringatan kamera diproses daemon"     eq "SELECT value = (SELECT MAX(id) FROM events WHERE event_type='vision') FROM app_state WHERE key='vision_last_alert_id';" 1
 check "status kamera"                         "$H" vision status
 "$H" config set VISION_ENABLED 0 >/dev/null
+# ── Log perangkat ──
+q "DELETE FROM device_events; DELETE FROM app_state WHERE key LIKE 'dev_%';"
+HB_IDLE_OVERRIDE=2   "$H" daemon --once >/dev/null 2>&1
+HB_IDLE_OVERRIDE=600 "$H" daemon --once >/dev/null 2>&1
+HB_IDLE_OVERRIDE=2   "$H" daemon --once >/dev/null 2>&1
+check "idle → aktif tercatat"                 eq "SELECT group_concat(event) FROM (SELECT event FROM device_events WHERE kind='presence' ORDER BY id);" "idle,active"
+check "mulai idle dimundurkan ke input terakhir" eq "SELECT created_at <= datetime('now','localtime','-590 seconds') FROM device_events WHERE event='idle';" 1
+q "UPDATE app_state SET value=CAST(value AS INTEGER)-900 WHERE key='daemon_heartbeat';"
+HB_IDLE_OVERRIDE=2 "$H" daemon --once >/dev/null 2>&1
+check "tidur/bangun terdeteksi dari celah heartbeat" eq "SELECT COUNT(*) FROM device_events WHERE event IN ('sleep','resume');" 2
+q "UPDATE app_state SET value='FakeDisk (Acme)|' WHERE key='dev_usb';"
+HB_IDLE_OVERRIDE=2 "$H" daemon --once >/dev/null 2>&1
+check "USB dicabut tercatat"                  eq "SELECT COUNT(*) FROM device_events WHERE kind='usb' AND event='unplug' AND detail='FakeDisk (Acme)';" 1
+check "linimasa perangkat"                    bash -c "'$H' timeline | grep -q 'USB dicabut'"
+check "tolak tanggal linimasa tidak valid"    bash -c "! '$H' timeline kemarin"
+check "ekspor Excel berisi sheet Log Perangkat" bash -c "'$H' export daily xlsx >/dev/null && unzip -p '$E/hydrabreak_daily_$(date +%F).xlsx' xl/workbook.xml | grep -q 'Log Perangkat'"
+check "baris USB dicabut ada di Excel"        bash -c "unzip -p '$E/hydrabreak_daily_$(date +%F).xlsx' 'xl/worksheets/*.xml' | grep -q 'FakeDisk (Acme)'"
+
 check "doctor"                                "$H" doctor
 check "demo clear"                        "$H" demo clear
 check "data demo terhapus"                eq "SELECT COUNT(*) FROM events WHERE source='demo';" 0

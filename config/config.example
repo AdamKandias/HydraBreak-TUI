@@ -103,6 +103,11 @@ APP_TRACK_TITLES="0"
 # Aplikasi yang tidak dicatat (pisahkan koma), mis. "KeePassXC,1Password"
 APP_TRACK_EXCLUDE=""
 
+# ── Log perangkat ─────────────────────────────────────────────────
+# Nyala/mati, tidur/bangun, kunci layar, idle↔aktif, USB, jaringan, charger/baterai.
+# Lihat: hydrabreak timeline [YYYY-MM-DD]
+DEVICE_LOG="1"
+
 # ── Kamera (computer vision, opsional) ───────────────────────────
 # Butuh: hydrabreak vision setup  (Python + OpenCV + MediaPipe, berjalan lokal/offline).
 # Gambar TIDAK pernah disimpan atau dikirim — hanya angka (jarak, kedipan, postur).

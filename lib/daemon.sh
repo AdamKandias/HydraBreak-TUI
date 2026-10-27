@@ -127,12 +127,14 @@ hb_daemon_tick() {
     now=$(hb_now)
     last=$(hb_state_get daemon_heartbeat "$now")
     elapsed=$((now - last))
+    hb_dev_suspend_check "$now" "$last"
     (( elapsed < 0 || elapsed > HB_TICK_SEC * 3 )) && elapsed=$HB_TICK_SEC   # setelah suspend
     hb_state_set daemon_heartbeat "$now"
     hb_tick_session "$now" "$elapsed"
     hb_tick_vision "$now"
     hb_tick_reminders "$now"
     hb_tick_reports
+    hb_tick_device
 }
 
 # Satu sampel sensor (dipakai `daemon --once` & pengujian)
@@ -147,7 +149,9 @@ hb_sample_once() {
         hb_sample_window
         apps=$(printf '%s' "$S_APPS" | tr '\n' $'\x1e')
     fi
-    hb_apps_sample "$(hb_now)" "$(hb_vision_effective_idle "${idle:--1}")" "$S_APP" "$S_TITLE" "$apps" "${S_LOCKED:-0}"
+    idle=$(hb_vision_effective_idle "${idle:--1}")
+    hb_apps_sample "$(hb_now)" "$idle" "$S_APP" "$S_TITLE" "$apps" "${S_LOCKED:-0}"
+    hb_dev_sample "$(hb_now)" "$idle" "${S_LOCKED:-0}"
 }
 
 hb_daemon() {
@@ -161,9 +165,10 @@ hb_daemon() {
     fi
     echo $$ > "$pidf"
     HB_DAEMON_PID=$$
-    trap 'hb_apps_close "$(hb_now)"; hb_apps_state_save "$(hb_now)"; rm -f "$pidf"; hb_log "Daemon berhenti"; exit 0' INT TERM
+    trap 'hb_apps_close "$(hb_now)"; hb_apps_state_save "$(hb_now)"; hb_dev_daemon_stop; rm -f "$pidf"; hb_log "Daemon berhenti"; exit 0' INT TERM
     HB_SOURCE=daemon
     hb_state_set daemon_started "$(hb_now)"
+    hb_dev_daemon_start "$(hb_state_get daemon_heartbeat 0)"
     hb_state_del daemon_heartbeat
     hb_log "HydraBreak daemon v$HB_VERSION · $(hb_os_label)"
     hb_log "Idle: $(hb_idle_method) · aplikasi: $([[ $APP_TRACKING == 1 ]] && hb_app_method || echo nonaktif) · notifikasi: $(hb_notify_backend)"
@@ -179,6 +184,7 @@ hb_daemon() {
             HB_IDLE_SAMPLE=$idle
             eff=$(hb_vision_effective_idle "$idle")
             hb_apps_sample "$now" "$eff" "$app" "$title" "$apps" "${locked:-0}"
+            hb_dev_sample "$now" "$eff" "${locked:-0}"
             if (( now - last_tick >= HB_TICK_SEC )); then
                 hb_daemon_tick
                 last_tick=$now
